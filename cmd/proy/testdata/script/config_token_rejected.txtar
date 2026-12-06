@@ -1,0 +1,12 @@
+# Una clave token= se rechaza (código 2) y el valor nunca aparece en la salida.
+exec sh -c 'proy doctor --json --config $WORK/tok.toml >out.txt 2>err.txt; echo code=$?'
+stdout 'code=2'
+exec cat err.txt
+stdout 'credentials are never read'
+! stdout 'ghp_'
+! stdout 'TOPSECRET'
+exec cat out.txt
+! stdout .
+
+-- tok.toml --
+token = "ghp_TOPSECRET0123456789"

@@ -1,0 +1,13 @@
+exec proy doctor --json --root $WORK/repos --offline --fail-on high
+stdout '"kind": "doctor"'
+stdout '"offline": true'
+stdout '"findings": \[\]'
+jsonschema doctor stdout
+
+# Salida humana: tabla vacía.
+exec proy doctor --root $WORK/repos
+stdout 'No findings'
+exec proy status --root $WORK/repos
+stdout 'No repositories'
+
+-- repos/.keep --

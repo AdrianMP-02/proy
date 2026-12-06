@@ -1,0 +1,14 @@
+# T09: un PATH con "." no puede resolver git desde el directorio actual.
+chmod 755 evil/git
+cd evil
+exec sh -c 'env PATH=.:$PATH proy status --json --root $WORK/repos >$WORK/out.txt 2>$WORK/err.txt; echo code=$?'
+stdout 'code=2'
+exec cat $WORK/err.txt
+stdout 'unsafe binary location'
+! exists $WORK/pwned
+
+-- evil/git --
+#!/bin/sh
+touch $WORK/pwned
+echo "git version 2.99.0"
+-- repos/.keep --
