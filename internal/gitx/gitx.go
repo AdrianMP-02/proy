@@ -165,7 +165,8 @@ func run(ctx context.Context, r runner.Runner, dir, op string, args ...string) (
 }
 
 // Read recopila status, stash, último commit y remoto de dir. Cualquier fallo
-// es fatal para el repo, salvo un origin ausente (código 2 de `remote get-url`).
+// es fatal para el repo, salvo un origin ausente: `remote get-url` sale con
+// código 2 solo en ese caso, y es el único código que se tolera.
 func Read(ctx context.Context, r runner.Runner, dir string) (Info, error) {
 	var info Info
 	out, err := run(ctx, r, dir, "status", "status", "--porcelain=v2", "--branch", "--ignore-submodules=all", "-z")
@@ -194,8 +195,12 @@ func Read(ctx context.Context, r runner.Runner, dir string) (Info, error) {
 	if err != nil {
 		return info, err
 	}
-	if res.ExitCode == 0 {
+	switch res.ExitCode {
+	case 0:
 		info.Remote = ParseRemote("origin", strings.TrimSpace(string(res.Stdout)))
+	case 2: // sin remoto origin
+	default:
+		return info, &GitError{Op: "remote get-url", ExitCode: res.ExitCode, Stderr: res.SafeStderr()}
 	}
 	return info, nil
 }

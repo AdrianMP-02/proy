@@ -113,7 +113,12 @@ func TestParseRemote(t *testing.T) {
 			t.Errorf("credencial en %+v", got)
 		}
 	}
-	for _, none := range []string{"", "/srv/git/repo.git", "../repo", "file:///srv/repo.git", "https://host/", "https://host/onlyone", "https://", "C:/x", "u:SECRET@host.example:o/r"} {
+	for _, none := range []string{
+		"https://host.example/o%0a/r", "https://host.example/o/r%0a", "https://host.example/o/r%1b%5b31m", "https://ho%0ast/o/r",
+		"git@host.example:o\x1b[31m/r.git", "https://host.example/o/r\u202e.git", "https://host.example/o\u200b/r",
+		"https://host.example/../../etc", "https://host.example/o/..", "https://host.example/../r", "https://host.example/./r",
+		"git@host.example:../../etc", "", "/srv/git/repo.git", "../repo", "file:///srv/repo.git", "https://host/", "https://host/onlyone", "https://", "C:/x", "u:SECRET@host.example:o/r",
+	} {
 		if got := gitx.ParseRemote("origin", none); got != nil {
 			t.Errorf("ParseRemote(%q) = %+v, quiero nil", none, got)
 		}
@@ -181,6 +186,7 @@ func TestReadErrors(t *testing.T) {
 		"log exit":    fake(ok, "", "", runner.Result{}).On(runner.Result{ExitCode: 128}, nil, runner.Git, "log", "-1", runner.LogFormatShort),
 		"log garbage": fake(ok, "", "garbage", runner.Result{}),
 		"remote err":  fake(ok, "", "abc\x1f2026-12-05T18:02:11Z", runner.Result{}).On(runner.Result{}, boom, runner.Git, "remote", "get-url", "origin"),
+		"remote 128":  fake(ok, "", "abc\x1f2026-12-05T18:02:11Z", runner.Result{ExitCode: 128}),
 		"bad status":  fake("Z nope\x00", "", "", runner.Result{}),
 	} {
 		if _, err := gitx.Read(ctx, tc, "/r"); err == nil {
