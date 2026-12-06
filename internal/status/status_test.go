@@ -79,7 +79,9 @@ func TestDirtyStashAndRemote(t *testing.T) {
 	gittest.Write(t, dir, "u.txt", "untracked\n") // untracked
 	gittest.Git(t, dir, "remote", "add", "origin", "https://user:SECRETPASS@github.com/owner/repo.git")
 	r := buildOne(t, real(t), dir)
-	if len(r.Errors) != 0 {
+	// El runner de este test no resuelve gh: el estado es gh_missing y solo
+	// afecta a github (el resto del repo se lee bien).
+	if len(r.Errors) != 1 || r.Errors[0].Code != "gh_missing" {
 		t.Fatalf("%+v", r)
 	}
 	if r.Dirty != (report.Dirty{Staged: 1, Unstaged: 1, Untracked: 1}) || r.Clean || r.StashCount != 1 {
@@ -88,7 +90,7 @@ func TestDirtyStashAndRemote(t *testing.T) {
 	if r.Remote == nil || *r.Remote != (report.Remote{Name: "origin", Host: "github.com", Owner: "owner", Repo: "repo"}) {
 		t.Errorf("remoto: %+v", r.Remote)
 	}
-	if r.GitHub.Status != "not_checked" {
+	if r.GitHub.Status != "gh_missing" {
 		t.Errorf("github = %q", r.GitHub.Status)
 	}
 }
@@ -308,6 +310,12 @@ func TestGitHubStatusValues(t *testing.T) {
 		f.On(runner.Result{Stdout: []byte("# branch.oid (initial)\x00# branch.head main\x00")}, nil, runner.Git,
 			"status", "--porcelain=v2", "--branch", "--ignore-submodules=all", "-z")
 		f.On(runner.Result{}, nil, runner.Git, "stash", "list")
+		f.Fallback = func(req runner.Request) (runner.Result, error) {
+			if req.Tool == runner.GH {
+				return runner.Result{Stdout: []byte("[]")}, nil
+			}
+			return runner.Result{}, errors.New("unexpected")
+		}
 		if url == "" {
 			f.On(runner.Result{ExitCode: 2}, nil, runner.Git, "remote", "get-url", "origin")
 		} else {
@@ -317,20 +325,23 @@ func TestGitHubStatusValues(t *testing.T) {
 	}
 	d := []discover.Repo{{Path: "/r", Name: "r", Errors: []report.RepoError{}}}
 	for _, c := range []struct {
-		url     string
-		offline bool
-		want    string
+		url      string
+		offline  bool
+		disabled bool
+		want     string
 	}{
-		{"", false, "not_github"},
-		{"https://gitlab.com/o/r", false, "not_github"},
-		{"https://github.com/o/r", false, "not_checked"},
-		{"git@GitHub.com:o/r.git", false, "not_checked"},
-		{"https://github.com/o/r", true, "offline"},
-		{"https://gitlab.com/o/r", true, "not_github"},
+		{"", false, false, "not_github"},
+		{"https://gitlab.com/o/r", false, false, "not_github"},
+		{"https://github.com/o/r", false, false, "ok"},
+		{"git@GitHub.com:o/r.git", false, false, "ok"},
+		{"https://github.com/o/r", true, false, "offline"},
+		{"https://gitlab.com/o/r", true, false, "not_github"},
+		{"https://github.com/o/r", false, true, "not_checked"},
+		{"https://github.com/o/r", true, true, "not_checked"},
 	} {
-		repos, err := status.Build(context.Background(), d, status.Options{Runner: fake(c.url), GitHubHost: "github.com", Offline: c.offline})
+		repos, err := status.Build(context.Background(), d, status.Options{Runner: fake(c.url), GitHubHost: "github.com", Offline: c.offline, GitHubDisabled: c.disabled})
 		if err != nil || repos[0].GitHub.Status != c.want {
-			t.Errorf("%q offline=%v -> %+v %v, quiero %s", c.url, c.offline, repos[0].GitHub, err, c.want)
+			t.Errorf("%q offline=%v disabled=%v -> %+v %v, quiero %s", c.url, c.offline, c.disabled, repos[0].GitHub, err, c.want)
 		}
 	}
 }

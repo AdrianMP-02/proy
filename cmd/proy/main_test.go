@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,6 +22,12 @@ func TestScripts(t *testing.T) {
 		Setup: func(env *testscript.Env) error {
 			env.Setenv("XDG_CONFIG_HOME", filepath.Join(env.WorkDir, "xdg"))
 			env.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+			// MINPATH: solo proy (el directorio de testscript) y git; sin gh.
+			minPath, err := minimalPath(env)
+			if err != nil {
+				return err
+			}
+			env.Setenv("MINPATH", minPath)
 			env.Setenv("GIT_AUTHOR_NAME", "t")
 			env.Setenv("GIT_AUTHOR_EMAIL", "t@example.com")
 			env.Setenv("GIT_COMMITTER_NAME", "t")
@@ -47,4 +54,31 @@ func TestScripts(t *testing.T) {
 			},
 		},
 	})
+}
+
+// minimalPath crea $WORK/gitonly/git (enlace al git real) y devuelve un PATH
+// con el directorio de proy que prepara testscript y ese directorio: ahí gh
+// no existe, ni siquiera el real del sistema.
+func minimalPath(env *testscript.Env) (string, error) {
+	var git string
+	for _, d := range filepath.SplitList(env.Getenv("PATH")) {
+		if p := filepath.Join(d, "git"); filepath.IsAbs(p) {
+			if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+				git = p
+				break
+			}
+		}
+	}
+	if git == "" {
+		return "", errors.New("git no encontrado en PATH")
+	}
+	dir := filepath.Join(env.WorkDir, "gitonly")
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // test
+		return "", err
+	}
+	if err := os.Symlink(git, filepath.Join(dir, "git")); err != nil {
+		return "", err
+	}
+	proyDir := filepath.SplitList(env.Getenv("PATH"))[0]
+	return proyDir + string(os.PathListSeparator) + dir, nil
 }

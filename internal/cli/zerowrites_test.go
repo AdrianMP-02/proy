@@ -10,6 +10,7 @@ import (
 
 	"github.com/AdrianMP-02/proy/internal/cli"
 	"github.com/AdrianMP-02/proy/internal/report"
+	"github.com/AdrianMP-02/proy/internal/runner"
 	"github.com/AdrianMP-02/proy/internal/runner/gittest"
 	"github.com/AdrianMP-02/proy/internal/schematest"
 )
@@ -77,8 +78,23 @@ func realApp(t *testing.T, stdout, stderr *bytes.Buffer) *cli.App {
 	t.Helper()
 	gittest.RealRunner(t, 0) // salta (o falla en CI) si no hay git
 	tmp := t.TempDir()
+	// gh FALSO (sin red): devuelve una lista vacía. Va por el Runner real, así
+	// que también demuestra que gh no toca los repos.
+	fakeGH := filepath.Join(tmp, "bin", "gh")
+	if err := os.MkdirAll(filepath.Dir(fakeGH), 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fakeGH, []byte("#!/bin/sh\necho '[]'\n"), 0o755); err != nil { //nolint:gosec // script de test
+		t.Fatal(err)
+	}
 	return &cli.App{
 		Stdout: stdout, Stderr: stderr,
+		Resolve: func(o runner.ResolveOptions) runner.Resolved {
+			res := runner.Resolve(o)
+			res.Paths[runner.GH] = fakeGH
+			delete(res.Problems, runner.GH)
+			return res
+		},
 		Getenv:        func(k string) string { return os.Getenv(k) },
 		Now:           func() time.Time { return time.Date(2026, 12, 6, 10, 15, 0, 0, time.UTC) },
 		Home:          func() (string, error) { return tmp, nil },

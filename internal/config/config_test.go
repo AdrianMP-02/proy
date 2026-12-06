@@ -379,3 +379,55 @@ func TestDefaultConfigDirIsXDGOrDotConfig(t *testing.T) {
 		t.Fatalf("XDG no se cargó: %v %+v", err, cfg)
 	}
 }
+
+// `offline = true` del fichero: PROY_OFFLINE y --offline lo sustituyen.
+func TestOfflineFromFileAndPrecedence(t *testing.T) {
+	opts, _ := setup(t, "config_version = 1\noffline = true\n[scan]\nroots = [\"/r\"]\n")
+	cfg, err := config.Load(opts)
+	if err != nil || !cfg.Offline {
+		t.Fatalf("fichero: %v %+v", err, cfg)
+	}
+	opts.Getenv = env{"PROY_OFFLINE": "false"}.get
+	if cfg, err = config.Load(opts); err != nil || cfg.Offline {
+		t.Fatalf("env debe ganar al fichero: %v %+v", err, cfg)
+	}
+	yes := true
+	opts.Flags.Offline = &yes
+	if cfg, err = config.Load(opts); err != nil || !cfg.Offline {
+		t.Fatalf("el flag gana al env: %v %+v", err, cfg)
+	}
+	opts2, _ := setup(t, "")
+	if cfg, err = config.Load(opts2); err != nil || cfg.Offline {
+		t.Fatalf("por defecto no es offline: %v %+v", err, cfg)
+	}
+	opts3, _ := setup(t, "offline = \"si\"\n")
+	if _, err = config.Load(opts3); err == nil {
+		t.Fatal("offline no booleano debe ser error de configuración")
+	}
+}
+
+func TestLongLivedBranches(t *testing.T) {
+	opts, _ := setup(t, "")
+	cfg, err := config.Load(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"main", "master", "develop", "dev", "staging", "release/*", "hotfix/*"}
+	if strings.Join(cfg.GitHub.LongLivedBranches, ",") != strings.Join(want, ",") {
+		t.Errorf("por defecto: %v", cfg.GitHub.LongLivedBranches)
+	}
+	opts, _ = setup(t, "[github]\nlong_lived_branches = [\"trunk\", \"rel-*\"]\n")
+	if cfg, err = config.Load(opts); err != nil || len(cfg.GitHub.LongLivedBranches) != 2 || cfg.GitHub.LongLivedBranches[0] != "trunk" {
+		t.Fatalf("%v %+v", err, cfg.GitHub)
+	}
+	for _, bad := range []string{`[""]`, `["[bad"]`, `["a\u0007b"]`, `["` + strings.Repeat("x", 300) + `"]`} {
+		opts, _ = setup(t, "[github]\nlong_lived_branches = "+bad+"\n")
+		if _, err := config.Load(opts); err == nil || !errors.Is(err, config.ErrInvalid) {
+			t.Errorf("%q debe ser inválido: %v", bad, err)
+		}
+	}
+	opts, _ = setup(t, "[github]\nlong_lived = [\"x\"]\n")
+	if _, err := config.Load(opts); err == nil {
+		t.Error("clave desconocida debe dar error")
+	}
+}
