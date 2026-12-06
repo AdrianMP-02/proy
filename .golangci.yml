@@ -38,6 +38,15 @@ linters:
           deny:
             - pkg: net/http
               desc: "net/http solo se permite en internal/web (fase 2)"
+        # BAJO-5: gittest (fixtures con os/exec) solo se importa desde tests.
+        gittest-only-in-tests:
+          list-mode: lax
+          files:
+            - $all
+            - "!$test"
+          deny:
+            - pkg: github.com/AdrianMP-02/proy/internal/runner/gittest
+              desc: "internal/runner/gittest es solo para tests"
         # internal/report es el contrato: no importa nada de internal/ salvo nada.
         report-is-leaf:
           list-mode: lax

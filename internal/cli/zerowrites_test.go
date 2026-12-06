@@ -168,3 +168,40 @@ func TestStatusZeroWrites(t *testing.T) {
 		t.Errorf("repos informados = %d, esperados %d (%v)", len(doc.Repos), len(repos), got)
 	}
 }
+
+// T16/MEDIO: los avisos de stderr no pueden llevar escapes ni saltos de línea
+// aunque vengan en el nombre de un directorio con un repo inseguro.
+func TestStderrWarningsAreTerminalSafe(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	evil := filepath.Join(root, "bad\x1b]52;c;ZZZZ\x07\nFAKE-LINE\x1b[31m")
+	if err := os.MkdirAll(evil, 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(evil, ".git"), []byte("gitdir: /definitely/outside\n"), 0o644); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := realApp(t, &out, &errb).Execute([]string{"status", "--root", root}); code != cli.ExitTotal {
+		t.Fatalf("exit %d, quiero 4\n%s", code, errb.String())
+	}
+	got := errb.String()
+	if !bytes.Contains([]byte(got), []byte("unsafe_gitdir")) {
+		t.Fatalf("falta el aviso del repo: %q", got)
+	}
+	for _, bad := range []string{"\x1b", "\x07", "ZZZZ"} {
+		if bytes.Contains([]byte(got), []byte(bad)) {
+			t.Errorf("stderr contiene %q: %q", bad, got)
+		}
+	}
+	for _, l := range bytes.Split(bytes.TrimRight([]byte(got), "\n"), []byte("\n")) {
+		if !bytes.HasPrefix(l, []byte("proy: ")) {
+			t.Errorf("línea inyectada en stderr: %q", l)
+		}
+	}
+	if bytes.ContainsAny(out.Bytes(), "\x1b\x07") {
+		t.Errorf("stdout humano con escapes: %q", out.String())
+	}
+}
