@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/AdrianMP-02/proy/internal/deps"
 	"github.com/AdrianMP-02/proy/internal/ghx"
 	"github.com/AdrianMP-02/proy/internal/gitx"
 	"github.com/AdrianMP-02/proy/internal/report"
@@ -79,6 +80,8 @@ type Env struct {
 	Offline        bool
 	GitHubDisabled bool
 	LongLived      []string
+	Deps           DepsOptions
+	deps           *deps.Engine
 }
 
 // RepoEnv es un repo del informe status más sus datos de git/gh, cargados una
@@ -143,6 +146,8 @@ type Options struct {
 	Checks []string
 	// Concurrency: repos cargados en paralelo (0 = 4).
 	Concurrency int
+	// Deps configura deps.outdated y deps.vulnerable.
+	Deps DepsOptions
 }
 
 // Result es todo lo que doctor aporta al informe.
@@ -168,7 +173,7 @@ func (r Result) HasCheckError() bool {
 func Run(ctx context.Context, repos []report.Repo, opts Options) (Result, error) {
 	env := &Env{
 		Runner: opts.Runner, GH: opts.GH, Offline: opts.Offline,
-		GitHubDisabled: opts.GitHubDisabled, LongLived: opts.LongLivedBranches,
+		GitHubDisabled: opts.GitHubDisabled, LongLived: opts.LongLivedBranches, Deps: opts.Deps,
 	}
 	res := Result{Repos: make([]report.DoctorRepo, len(repos)), ChecksRun: []report.CheckRun{}, Findings: []report.Finding{}}
 	for i, rp := range repos {
@@ -184,7 +189,10 @@ func Run(ctx context.Context, repos []report.Repo, opts Options) (Result, error)
 	for _, c := range opts.Checks {
 		enabled[c] = true
 	}
-	checks := map[string]Check{CheckBroadScopes: scopesCheck{}, CheckOrphan: orphanCheck{}, CheckMergedAlive: mergedAliveCheck{}}
+	checks := map[string]Check{
+		CheckBroadScopes: scopesCheck{}, CheckOrphan: orphanCheck{}, CheckMergedAlive: mergedAliveCheck{},
+		CheckOutdated: outdatedCheck{}, CheckVulnerable: vulnerableCheck{},
+	}
 	if enabled[CheckOrphan] || enabled[CheckMergedAlive] {
 		preload(ctx, env, opts.Concurrency)
 	}
@@ -195,12 +203,7 @@ func Run(ctx context.Context, repos []report.Repo, opts Options) (Result, error)
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
-		var out Outcome
-		if c, ok := checks[id]; ok {
-			out = c.Run(ctx, env)
-		} else { // deps.*: llegan en el hito 5
-			out = Outcome{Status: StatusSkipped, Reason: "not available in this version"}
-		}
+		out := checks[id].Run(ctx, env)
 		run := report.CheckRun{Check: id, Status: out.Status}
 		if out.Reason != "" {
 			r := out.Reason

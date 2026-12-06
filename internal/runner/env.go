@@ -133,7 +133,9 @@ func BuildEnv(tool Tool, environ []string, extraGit []ConfigPair, forbiddenRoots
 			env = append(env, "GH_PROMPT_DISABLED=1", "GH_PAGER=cat", "GH_NO_UPDATE_NOTIFIER=1")
 		}
 	case NPM:
-		env = append(env, "NPM_CONFIG_USERCONFIG=/dev/null", "NPM_CONFIG_GLOBALCONFIG=/dev/null")
+		// NPM_CONFIG_USERCONFIG/GLOBALCONFIG los fija exec con DOS ficheros vacíos
+		// distintos: npm >= 11 rechaza que ambos sean /dev/null ("double-loading config").
+		env = append(env, "NPM_CONFIG_UPDATE_NOTIFIER=false", "NPM_CONFIG_FUND=false", "NPM_CONFIG_AUDIT=false")
 	}
 	return env
 }

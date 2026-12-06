@@ -49,6 +49,11 @@ type Request struct {
 	Tool Tool
 	Dir  string
 	Args []string
+	// Stage son los ficheros que Runner materializa en un directorio temporal
+	// privado (0700, fuera de toda raíz escaneada) y en el que corre el hijo.
+	// npm (ADR-0003 H1): package.json y package-lock.json copiados, nunca el repo; Dir
+	// debe estar vacío. osv-scanner: los lockfiles, copiados a un temporal.
+	Stage map[string][]byte
 }
 
 // Result es el resultado de un hijo que terminó por sí mismo. Un código de

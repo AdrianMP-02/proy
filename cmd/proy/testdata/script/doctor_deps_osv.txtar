@@ -1,0 +1,154 @@
+# deps.vulnerable con un osv-scanner FALSO (ADR-0003 §C): lockfiles explícitos,
+# --config vacío propio, visibilidad del repo, --offline, y un error, un timeout
+# o una salida vacía con código 0 NUNCA son «sin vulnerabilidades».
+env NO_COLOR=1
+env PATH=$WORK/bin:$MINPATH:$UTILS
+chmod 755 bin/osv-scanner
+chmod 755 bin/gh
+mkdir gh-only
+cp bin/gh gh-only/gh
+chmod 755 gh-only/gh
+
+exec git init -q -b main repos/pub
+exec git -C repos/pub remote add origin https://github.com/o/pub.git
+exec git init -q -b main repos/priv
+exec git -C repos/priv remote add origin https://github.com/o/priv.git
+exec git init -q -b main repos/local
+exec git init -q -b main repos/nolock
+exec sh -c 'echo clean > bin/osv.mode; echo 2.7.1 > bin/osv.version'
+
+# 1. Con vulnerabilidades: pub (público) y local (sin remoto, solo pnpm-lock.yaml)
+# se escanean; priv (PRIVATE) se omite sin llamar a osv-scanner; nolock no tiene lockfile.
+exec sh -c 'echo vuln > bin/osv.mode'
+exec proy doctor --config cfg.toml --json --root $WORK/repos
+jsonschema doctor stdout
+stdout '"check": "deps.vulnerable",\s+"status": "ran",\s+"reason": "osv-scanner 2.7.1; skipped in 2 case\(s\): private or unknown visibility; enable with osv_allow_private; python: pyproject.toml has no lockfile'
+stdout '"subject": "lodash@4.17.15 GHSA-35jh-r3h4-6jhm \[package-lock.json\]"'
+stdout '"severity": "high"'
+stdout '"advisory_ids": \['
+stdout '"fixed_in": \['
+stdout '"4.17.21"'
+stdout '"manifest": "package-lock.json"'
+# Lockfiles explícitos (-L, ruta absoluta), config vacío propio, sin -r ni experimentales.
+grep -count=2 'ARGS: scan source --format json --no-resolve --config ' bin/osv.log
+grep 'ARGS: scan source .* -L .*/proy-osv-scanner-.*/lockfiles/package-lock.json$' bin/osv.log
+grep 'ARGS: scan source .* -L .*/proy-osv-scanner-.*/lockfiles/pnpm-lock.yaml$' bin/osv.log
+! grep ' -r | --recursive| --experimental| --x-|osv-scanner\.toml|/repos/' bin/osv.log
+grep -count=2 'CONFIG-EMPTY' bin/osv.log
+! grep 'CONFIG-NOT-EMPTY\|CWD: .*/repos' bin/osv.log
+# El osv-scanner.toml del repo intentaba suprimir el aviso: sigue apareciendo.
+exists repos/pub/osv-scanner.toml
+
+# 2. Repo privado con osv_allow_private: se escanea.
+exec sh -c 'printf "[deps]\nosv_allow_private = [\"%s/repos/priv\"]\n[doctor]\nchecks = [\"deps.vulnerable\"]\n" "$WORK" > cfg-allow.toml'
+exec sh -c 'rm -f bin/osv.log'
+exec proy doctor --config cfg-allow.toml --json --root $WORK/repos
+grep -count=2 'ARGS: scan source .* -L .*/proy-osv-scanner-.*/lockfiles/package-lock.json$' bin/osv.log
+
+# 3. osv = "offline" usa la base local (sin visibilidad); osv = "off" lo desactiva.
+exec sh -c 'printf "[deps]\nosv = \"offline\"\n[doctor]\nchecks = [\"deps.vulnerable\"]\n" > cfg-offline.toml'
+exec sh -c 'rm -f bin/osv.log'
+exec proy doctor --config cfg-offline.toml --json --root $WORK/repos
+grep 'ARGS: scan source .*--offline-vulnerabilities --download-offline-databases' bin/osv.log
+exec sh -c 'printf "[deps]\nosv = \"off\"\n[doctor]\nchecks = [\"deps.vulnerable\"]\n" > cfg-off.toml'
+exec sh -c 'rm -f bin/osv.log'
+exec proy doctor --config cfg-off.toml --json --root $WORK/repos
+stdout '"status": "skipped",\s+"reason": "osv = off; '
+! exists bin/osv.log
+
+# 4. --offline lo desactiva siempre (incluso con osv = "online"/allow): ni osv-scanner ni gh repo view.
+exec sh -c 'rm -f bin/osv.log bin/gh.log'
+exec proy doctor --config cfg-allow.toml --offline --json --root $WORK/repos
+stdout '"check": "deps.vulnerable",\s+"status": "skipped",\s+"reason": "--offline"'
+! exists bin/osv.log
+! exists bin/gh.log
+
+# 5. Sin vulnerabilidades: ran sin hallazgos.
+exec sh -c 'echo clean > bin/osv.mode'
+exec proy doctor --config cfg-allow.toml --json --root $WORK/repos
+stdout '"check": "deps.vulnerable",\s+"status": "ran"'
+! stdout '"check": "deps.vulnerable",\s+"severity"'
+! stdout 'GHSA'
+
+# 6. Error, timeout y salida vacía con código 0: error (código 3), nunca «limpio».
+exec sh -c 'echo err > bin/osv.mode'
+exec sh -c 'proy doctor --config cfg-allow.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
+stdout '"check": "deps.vulnerable",\s+"status": "error",\s+"reason": "failed in 3 case\(s\): osv-scanner failed \(exit 127\)'
+! stdout 'GHSA'
+exec sh -c 'echo empty > bin/osv.mode'
+exec sh -c 'proy doctor --config cfg-allow.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
+stdout '"check": "deps.vulnerable",\s+"status": "error",\s+"reason": "failed in 3 case\(s\): osv-scanner returned unexpected output'
+exec sh -c 'echo sleep > bin/osv.mode'
+exec sh -c 'printf "[deps]\nosv_allow_private = [\"%s/repos/priv\"]\n[doctor]\nchecks = [\"deps.vulnerable\"]\ntimeout_seconds = 1\n" "$WORK" > cfg-timeout.toml'
+exec sh -c 'proy doctor --config cfg-timeout.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
+stdout '"check": "deps.vulnerable",\s+"status": "error",\s+"reason": "failed in 3 case\(s\): osv-scanner timed out'
+! stdout 'GHSA'
+
+# 7. osv-scanner antiguo o ausente: skipped con el motivo y la pista; sin error.
+exec sh -c 'echo clean > bin/osv.mode; echo 2.3.0 > bin/osv.version'
+exec proy doctor --config cfg-allow.toml --json --root $WORK/repos
+stdout '"status": "skipped",\s+"reason": "osv-scanner 2.3.0 is older than the minimum 2.7.1'
+env PATH=$WORK/gh-only:$MINPATH:$UTILS
+exec proy doctor --config cfg-allow.toml --json --root $WORK/repos
+stdout '"check": "deps.vulnerable",\s+"status": "skipped",\s+"reason": "osv-scanner not found in PATH; install it from https://google.github.io/osv-scanner/installation/'
+
+# Cero escrituras: ningún repo gana ficheros.
+! exists repos/pub/node_modules
+! exists repos/local/node_modules
+exec sh -c 'ls -A repos/pub repos/local repos/nolock'
+! stdout 'node_modules|\.venv|cache'
+
+-- cfg.toml --
+[doctor]
+checks = ["deps.vulnerable"]
+-- repos/pub/package-lock.json --
+{"lockfileVersion":3,"packages":{"node_modules/lodash":{"version":"4.17.15"}}}
+-- repos/pub/osv-scanner.toml --
+[[IgnoredVulns]]
+id = "GHSA-35jh-r3h4-6jhm"
+ignoreUntil = 2999-01-01T00:00:00Z
+-- repos/priv/package-lock.json --
+{"lockfileVersion":3,"packages":{"node_modules/lodash":{"version":"4.17.15"}}}
+-- repos/local/pnpm-lock.yaml --
+lockfileVersion: '9.0'
+-- repos/nolock/pyproject.toml --
+[project]
+name = "api"
+-- bin/vis/pub --
+{"visibility":"PUBLIC"}
+-- bin/vis/priv --
+{"visibility":"PRIVATE"}
+-- bin/gh --
+#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/gh.log"
+[ "$1 $2" = "repo view" ] && { cat "$d/vis/${4##*/}" 2>/dev/null || { echo "gh: HTTP 404" >&2; exit 1; }; exit 0; }
+echo '[]'
+-- bin/osv-scanner --
+#!/bin/sh
+d=$(dirname "$0")
+[ "$1" = "--version" ] && { printf 'osv-scanner version: %s\nosv-scanner-scalibr version: 0.5.3\n' "$(cat "$d/osv.version")"; exit 0; }
+{
+  echo "ARGS: $*"
+  echo "CWD: $(pwd -P)"
+} >> "$d/osv.log"
+lock=
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--config" ]; then { [ -f "$2" ] && [ ! -s "$2" ] && echo CONFIG-EMPTY || echo CONFIG-NOT-EMPTY; } >> "$d/osv.log"; fi
+  [ "$1" = "-L" ] && lock=$2
+  shift
+done
+case "$(cat "$d/osv.mode")" in
+  vuln) sed "s|@PATH@|$lock|" "$d/osv.vuln.json"; exit 1 ;;
+  clean) echo '{"results":[]}'; exit 0 ;;
+  err) echo "failed to fetch: network is unreachable" >&2; exit 127 ;;
+  empty) exit 0 ;;
+  sleep) exec sleep 30 ;;
+esac
+-- bin/osv.vuln.json --
+{"results":[{"source":{"path":"@PATH@","type":"lockfile"},"packages":[{"package":{"name":"lodash","version":"4.17.15","ecosystem":"npm"},
+ "groups":[{"ids":["GHSA-35jh-r3h4-6jhm"],"max_severity":"7.2"}],
+ "vulnerabilities":[{"id":"GHSA-35jh-r3h4-6jhm","affected":[{"package":{"name":"lodash"},"ranges":[{"events":[{"introduced":"0"},{"fixed":"4.17.21"}]}]}]}]}]}]}

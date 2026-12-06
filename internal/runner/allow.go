@@ -20,17 +20,20 @@ func Validate(req Request) error {
 			return deny("NUL in argument")
 		}
 	}
+	if req.Stage != nil && req.Tool != NPM && req.Tool != OSV {
+		return deny("%s takes no staged files", req.Tool)
+	}
 	switch req.Tool {
 	case Git:
 		return validateGit(req.Args)
 	case GH:
 		return validateGH(req.Args)
 	case NPM:
-		return validateNPM(req.Args)
+		return validateNPM(req)
 	case UV:
 		return validateUV(req.Args)
 	case OSV:
-		return validateOSV(req.Args)
+		return validateOSV(req)
 	default:
 		return deny("unknown tool %q", req.Tool)
 	}
@@ -336,32 +339,69 @@ func validateGH(args []string) error {
 	return nil
 }
 
-const npmRegistry = "--registry=https://registry.npmjs.org/"
+// NPMRegistry es el único registro permitido para npm (ADR-0003 T04).
+const NPMRegistry = "--registry=https://registry.npmjs.org/"
 
-func validateNPM(args []string) error {
+// Ficheros que se copian al directorio temporal de npm (ADR-0003 H1) y tope de
+// su tamaño total.
+const (
+	NPMStagePackage = "package.json"
+	NPMStageLock    = "package-lock.json"
+	MaxNPMStage     = 32 << 20
+)
+
+// validateNPM solo admite `npm --version` y, exactamente,
+// `npm outdated --json --ignore-scripts --registry=https://registry.npmjs.org/`
+// con package.json y package-lock.json en Stage. Nada de install, ci, run, exec,
+// --script-shell, --userconfig, --globalconfig, --git, --prefix, --cache, etc.
+func validateNPM(req Request) error {
+	args := req.Args
 	if len(args) == 1 && args[0] == "--version" {
+		if req.Stage != nil || req.Dir != "" {
+			return deny("npm --version takes no staged files or directory")
+		}
 		return nil
 	}
 	if len(args) == 0 || args[0] != "outdated" {
 		return deny("npm: only 'outdated' and '--version' are allowed")
 	}
-	p, err := parseArgs(args[1:], setAllowed("--json", "--ignore-scripts", "--offline", npmRegistry))
-	if err != nil {
-		return err
+	rest := args[1:]
+	if len(rest) != 3 {
+		return deny("npm outdated requires exactly --json --ignore-scripts %s", NPMRegistry)
 	}
-	if len(p.positionals) != 0 || !p.has("--json") || !p.has("--ignore-scripts") || !p.has(npmRegistry) {
-		return deny("npm outdated requires --json --ignore-scripts %s", npmRegistry)
+	seen := map[string]bool{}
+	for _, a := range rest {
+		if a != "--json" && a != "--ignore-scripts" && a != NPMRegistry {
+			return deny("npm outdated: argument %q not allowed", a)
+		}
+		seen[a] = true
+	}
+	if len(seen) != 3 {
+		return deny("npm outdated requires exactly --json --ignore-scripts %s", NPMRegistry)
+	}
+	// H1: npm nunca corre en el repo; solo en una copia de package.json y del lockfile.
+	if req.Dir != "" {
+		return deny("npm outdated runs in a private temporary directory, not in %q", req.Dir)
+	}
+	if len(req.Stage) != 2 || req.Stage[NPMStagePackage] == nil || req.Stage[NPMStageLock] == nil {
+		return deny("npm outdated requires exactly %s and %s as staged files", NPMStagePackage, NPMStageLock)
+	}
+	if len(req.Stage[NPMStagePackage])+len(req.Stage[NPMStageLock]) > MaxNPMStage {
+		return deny("npm staged files exceed %d bytes", MaxNPMStage)
 	}
 	return nil
 }
 
 func absSafePath(p string) bool {
-	return filepath.IsAbs(p) && !strings.HasPrefix(p, "-") && !hasControl(p)
+	return filepath.IsAbs(p) && !strings.HasPrefix(p, "-") && !hasControl(p) && filepath.Clean(p) == p
 }
 
 func hasControl(s string) bool {
 	return strings.IndexFunc(s, func(r rune) bool { return r < ' ' || r == 0x7f }) >= 0
 }
+
+// UVPythonSuffix es el intérprete que uv puede consultar: el del .venv del repo.
+const UVPythonSuffix = "/.venv/bin/python"
 
 func validateUV(args []string) error {
 	if len(args) == 1 && args[0] == "--version" {
@@ -376,48 +416,123 @@ func validateUV(args []string) error {
 			return deny("uv: unexpected argument %q", args[i])
 		}
 	}
-	if !absSafePath(args[len(want)]) {
-		return deny("uv --python must be an absolute path")
+	py := args[len(want)]
+	if !absSafePath(py) || !strings.HasSuffix(py, UVPythonSuffix) {
+		return deny("uv --python must be an absolute <repo>%s", UVPythonSuffix)
 	}
 	return nil
 }
 
-func validateOSV(args []string) error {
+// OSVEmptyConfig es el marcador del --config vacío propio (ADR-0003 §C.3): el
+// Runner lo sustituye por un fichero vacío creado en su directorio neutral, de
+// modo que el osv-scanner.toml del repo no se aplica (T24).
+const OSVEmptyConfig = "@proy-empty-osv-config@"
+
+// OSVLockfiles son los únicos ficheros que se pasan a osv-scanner con -L
+// (nombre exacto; la ruta es absoluta y está en la raíz del repo). Se leen,
+// no se ejecuta ninguna herramienta del ecosistema. Maven (pom.xml) y Cargo.lock
+// quedan para la 1.1: no son lockfiles de la fase 1 (pom.xml se resuelve contra
+// registros remotos).
+var OSVLockfiles = []string{
+	"package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+	"uv.lock", "poetry.lock", "Pipfile.lock",
+	"gradle.lockfile", "pubspec.lock",
+}
+
+// OSVStageDir es el prefijo de los -L: el Runner copia cada lockfile (Request.Stage)
+// a un directorio temporal propio y lo sustituye por su ruta real. Así osv-scanner
+// nunca abre una ruta del repo y no hay carrera con un symlink cambiado a posteriori.
+const (
+	OSVStageDir     = "@proy-osv-lockfiles@"
+	MaxOSVStageFile = 32 << 20
+)
+
+func safeArg(args []string, i int) string {
+	if i < len(args) {
+		return args[i]
+	}
+	return ""
+}
+
+// Opciones de osv-scanner (verificadas contra v2.7.1).
+const (
+	OSVFlagOfflineVulns = "--offline-vulnerabilities"
+	OSVFlagDownloadDBs  = "--download-offline-databases"
+)
+
+// validateOSV admite `osv-scanner --version` y, exactamente:
+//
+//	osv-scanner scan source --format json --no-resolve --config <vacío propio>
+//	  [--offline-vulnerabilities --download-offline-databases] (-L <abs lockfile>)+
+//
+// Sin escaneo recursivo (-r), sin --experimental*/--x-*, sin directorios, sin
+// --insecure, sin --data-source ni registros alternativos (ADR-0003 §C).
+func validateOSV(req Request) error {
+	args := req.Args
 	if len(args) == 1 && args[0] == "--version" {
+		if req.Stage != nil {
+			return deny("osv-scanner --version takes no staged files")
+		}
 		return nil
 	}
-	i := 0
-	if i < len(args) && args[i] == "scan" {
-		i++
-		if i < len(args) && args[i] == "source" {
-			i++
-		}
+	if len(args) < 2 || args[0] != "scan" || args[1] != "source" {
+		return deny("osv-scanner: only 'scan source' is allowed")
 	}
-	var lockfiles, config int
-	for ; i < len(args); i++ {
+	var lockfiles, config, format, noResolve, offVulns, dlDBs int
+	lockOK := map[string]bool{}
+	for _, n := range OSVLockfiles {
+		lockOK[n] = true
+	}
+	seenLock := map[string]bool{}
+	for i := 2; i < len(args); i++ {
 		switch a := args[i]; a {
-		case "--offline", "--offline-vulnerabilities", "--download-offline-databases":
+		case "--no-resolve":
+			noResolve++
+		case OSVFlagOfflineVulns:
+			offVulns++
+		case OSVFlagDownloadDBs:
+			dlDBs++
 		case "--format":
 			i++
 			if i >= len(args) || args[i] != "json" {
 				return deny("osv-scanner: only --format json")
 			}
-		case "-L", "--lockfile", "--config":
+			format++
+		case "--config":
 			i++
-			if i >= len(args) || !absSafePath(args[i]) {
-				return deny("osv-scanner: %s needs an absolute path", a)
+			if i >= len(args) || args[i] != OSVEmptyConfig {
+				return deny("osv-scanner: --config must be the empty configuration owned by proy")
 			}
-			if a == "--config" {
-				config++
-			} else {
-				lockfiles++
+			config++
+		case "-L":
+			i++
+			// El lockfile se copia a un temporal del Runner: nunca se pasa la ruta del repo.
+			name, ok := strings.CutPrefix(safeArg(args, i), OSVStageDir+"/")
+			if !ok || !lockOK[name] {
+				return deny("osv-scanner: -L must be %s/<known lockfile name>", OSVStageDir)
 			}
+			if _, staged := req.Stage[name]; !staged {
+				return deny("osv-scanner: lockfile %q is not staged", name)
+			}
+			if seenLock[args[i]] {
+				return deny("osv-scanner: lockfile %q repeated", args[i])
+			}
+			seenLock[args[i]] = true
+			lockfiles++
 		default:
 			return deny("osv-scanner argument %q not allowed", a)
 		}
 	}
-	if lockfiles == 0 || config != 1 {
-		return deny("osv-scanner requires explicit lockfiles (-L) and exactly one --config")
+	if len(req.Stage) != lockfiles {
+		return deny("osv-scanner: staged files must be exactly the -L lockfiles")
+	}
+	for _, b := range req.Stage {
+		if len(b) > MaxOSVStageFile {
+			return deny("osv-scanner: lockfile exceeds %d bytes", MaxOSVStageFile)
+		}
+	}
+	if lockfiles == 0 || config != 1 || format != 1 || noResolve != 1 || offVulns > 1 || dlDBs > 1 || offVulns != dlDBs {
+		return deny("osv-scanner requires explicit lockfiles (-L), exactly one --format json, --no-resolve and --config, and the offline flags together")
 	}
 	return nil
 }

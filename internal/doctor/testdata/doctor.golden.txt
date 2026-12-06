@@ -1,5 +1,7 @@
-SEVERITY  CHECK                       REPO        SUBJECT           MESSAGE                                                                                        FIX
-medium    gh.auth.broad_scopes        -           scopes            gh token has broader scopes than needed: delete_repo                                           -
-medium    git.branch.merged_pr_alive  ~/code/api  feat/auth-1       PR #39 was merged but local branch 'feat/auth-1' still exists and has commits after the merge  -
-low       git.branch.merged_pr_alive  ~/code/api  feat/auth-0       PR #38 was merged but local branch 'feat/auth-0' still exists                                  git branch -d -- 'feat/auth-0'
-low       git.branch.orphan           ~/code/web  spike/old-router  Local branch 'spike/old-router' has no upstream and no pull request                            -
+SEVERITY  CHECK                       REPO        SUBJECT                                                 MESSAGE                                                                                        FIX
+medium    gh.auth.broad_scopes        -           scopes                                                  gh token has broader scopes than needed: delete_repo                                           -
+medium    git.branch.merged_pr_alive  ~/code/api  feat/auth-1                                             PR #39 was merged but local branch 'feat/auth-1' still exists and has commits after the merge  -
+low       git.branch.merged_pr_alive  ~/code/api  feat/auth-0                                             PR #38 was merged but local branch 'feat/auth-0' still exists                                  git branch -d -- 'feat/auth-0'
+high      deps.vulnerable             ~/code/web  lodash@4.17.15 GHSA-35jh-r3h4-6jhm [package-lock.json]  lodash 4.17.15 is affected by GHSA-35jh-r3h4-6jhm                                              -
+low       git.branch.orphan           ~/code/web  spike/old-router                                        Local branch 'spike/old-router' has no upstream and no pull request                            -
+info      deps.outdated               ~/code/web  npm:vite                                                vite 6.0.1 -> 6.0.7 available                                                                  -

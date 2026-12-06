@@ -220,7 +220,7 @@ func TestChecksRunOrderSelectionAndSummary(t *testing.T) {
 	if !reflect.DeepEqual(order, want) {
 		t.Fatalf("checks_run = %v", order)
 	}
-	if r := reasonOf(checkRun(t, res, doctor.CheckOutdated)); r != "not available in this version" {
+	if r := reasonOf(checkRun(t, res, doctor.CheckOutdated)); r != "no supported manifest (npm or python)" {
 		t.Errorf("deps: %q", r)
 	}
 	// medium (scopes) primero, luego low ordenados por check y subject.
@@ -280,8 +280,8 @@ func goldenReport() report.DoctorReport {
 		{Check: doctor.CheckBroadScopes, Status: "ran"},
 		{Check: doctor.CheckOrphan, Status: "ran"},
 		{Check: doctor.CheckMergedAlive, Status: "ran"},
-		{Check: doctor.CheckOutdated, Status: "skipped", Reason: str("not available in this version")},
-		{Check: doctor.CheckVulnerable, Status: "skipped", Reason: str("not available in this version")},
+		{Check: doctor.CheckOutdated, Status: "ran", Reason: str("skipped in 1 case(s): untrusted repo: python outdated requires trusted_repos or --trust-repos")},
+		{Check: doctor.CheckVulnerable, Status: "ran", Reason: str("osv-scanner 2.7.1; skipped in 1 case(s): private or unknown visibility; enable with osv_allow_private")},
 	}
 	api, web := "~/code/api", "~/code/web"
 	hint := doctor.BranchDeleteHint("feat/auth-0")
@@ -301,12 +301,25 @@ func goldenReport() report.DoctorReport {
 			Evidence: map[string]any{"pr_number": 38, "merged_at": "2026-12-01T12:00:00Z", "local_ahead_of_merge": false}, FixHint: hint,
 		},
 		{
+			ID: doctor.FindingID(doctor.CheckVulnerable, "/canon/web", "lodash@4.17.15 GHSA-35jh-r3h4-6jhm [package-lock.json]"), Check: doctor.CheckVulnerable, Severity: "high", Repo: &web, Subject: "lodash@4.17.15 GHSA-35jh-r3h4-6jhm [package-lock.json]",
+			Message: "lodash 4.17.15 is affected by GHSA-35jh-r3h4-6jhm",
+			Evidence: map[string]any{
+				"ecosystem": "npm", "manifest": "package-lock.json", "package": "lodash", "version": "4.17.15",
+				"advisory_ids": []string{"GHSA-35jh-r3h4-6jhm"}, "fixed_in": []string{"4.17.21"},
+			},
+		},
+		{
 			ID: doctor.FindingID(doctor.CheckOrphan, "/canon/web", "spike/old-router"), Check: doctor.CheckOrphan, Severity: "low", Repo: &web, Subject: "spike/old-router",
 			Message:  "Local branch 'spike/old-router' has no upstream and no pull request",
 			Evidence: map[string]any{"reason": "no_upstream", "merged_into_default": false},
 		},
 	}
-	r.Summary = report.Summary{Total: 4, BySeverity: report.BySeverity{Medium: 2, Low: 2}}
+	r.Findings = append(r.Findings, report.Finding{
+		ID: doctor.FindingID(doctor.CheckOutdated, "/canon/web", "npm:vite"), Check: doctor.CheckOutdated, Severity: "info", Repo: &web, Subject: "npm:vite",
+		Message:  "vite 6.0.1 -> 6.0.7 available",
+		Evidence: map[string]any{"ecosystem": "npm", "manifest": "package-lock.json", "current": "6.0.1", "wanted": "6.0.7", "latest": "6.0.7", "update_type": "patch"},
+	})
+	r.Summary = report.Summary{Total: 6, BySeverity: report.BySeverity{High: 1, Medium: 2, Low: 2, Info: 1}}
 	return r
 }
 

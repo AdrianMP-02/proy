@@ -1,0 +1,81 @@
+# deps.outdated de Python (ADR-0003 T05/T06) con un uv FALSO y un .venv/bin/python
+# centinela: solo corre en repos de confianza (trusted_repos o --trust-repos) y
+# solo si existe .venv; nunca se instala ni se sincroniza nada.
+env NO_COLOR=1
+env PATH=$WORK/bin:$MINPATH:$UTILS
+chmod 755 bin/uv
+chmod 755 bin/gh
+chmod 755 repos/withvenv/.venv/bin/python
+
+exec git init -q -b main repos/withvenv
+exec git init -q -b main repos/novenv
+
+# 1. Sin confianza: skipped con el motivo; uv no se ejecuta y el centinela tampoco.
+exec proy doctor --config cfg-untrusted.toml --json --root $WORK/repos
+jsonschema doctor stdout
+stdout '"check": "deps.outdated",\s+"status": "skipped",\s+"reason": "untrusted repo: python outdated requires trusted_repos or --trust-repos"'
+! stdout '"subject": "pypi:requests"'
+! exists bin/uv.log
+! exists SENTINEL-python
+
+# 2. --trust-repos: confía en TODOS los repos de la ejecución y avisa en stderr.
+exec sh -c 'proy doctor --config cfg-untrusted.toml --trust-repos --json --root $WORK/repos >out.json 2>err.txt; echo code=$?'
+stdout 'code=0'
+exec cat err.txt
+stdout '--trust-repos trusts EVERY repository'
+exec cat out.json
+jsonschema doctor out.json
+stdout '"check": "deps.outdated",\s+"status": "ran",\s+"reason": "skipped in 1 case\(s\): python outdated needs an existing .venv'
+stdout '"subject": "pypi:requests"'
+stdout '"ecosystem": "python"'
+stdout '"update_type": "major"'
+# La invocación exacta: --no-config, índice fijo y el python del .venv; nada más.
+grep -count=1 'ARGS: --no-config pip list --outdated --format json --index-url https://pypi.org/simple --python .*/repos/withvenv/.venv/bin/python$' bin/uv.log
+! grep 'sync\|install\|venv \|add \|run ' bin/uv.log
+# uv no corre en el repo.
+! grep 'CWD: .*/repos' bin/uv.log
+! exists SENTINEL-python
+
+# 3. trusted_repos por configuración: solo ese repo.
+exec sh -c 'printf "[deps]\ntrusted_repos = [\"%s/repos/withvenv\"]\n[doctor]\nchecks = [\"deps.outdated\"]\n" "$WORK" > cfg-trusted.toml'
+exec sh -c 'rm -f bin/uv.log'
+exec proy doctor --config cfg-trusted.toml --json --root $WORK/repos
+stdout '"subject": "pypi:requests"'
+# El otro repo no es de confianza: sigue omitido.
+stdout 'skipped in 1 case\(s\): untrusted repo: python outdated requires'
+grep -count=1 '^ARGS:' bin/uv.log
+
+# 4. uv que falla: error, nunca «al día».
+exec sh -c 'echo fail > bin/uv.mode'
+exec sh -c 'proy doctor --config cfg-trusted.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
+stdout '"check": "deps.outdated",\s+"status": "error"'
+
+# Cero escrituras: ni .venv nuevo, ni caché, ni nada en el repo sin .venv.
+! exists repos/novenv/.venv
+exec sh -c 'ls -A repos/novenv'
+! stdout 'venv|cache|node_modules|uv.lock'
+
+-- cfg-untrusted.toml --
+[doctor]
+checks = ["deps.outdated", "deps.vulnerable"]
+-- repos/withvenv/pyproject.toml --
+[project]
+name = "api"
+-- repos/withvenv/.venv/pyvenv.cfg --
+home = /usr/bin
+-- repos/withvenv/.venv/bin/python --
+#!/bin/sh
+touch "$(dirname "$0")/../../../../SENTINEL-python"
+-- repos/novenv/pyproject.toml --
+[project]
+name = "novenv"
+-- bin/uv --
+#!/bin/sh
+d=$(dirname "$0")
+{ echo "ARGS: $*"; echo "CWD: $(pwd -P)"; } >> "$d/uv.log"
+[ -f "$d/uv.mode" ] && { echo "error: no interpreter found" >&2; exit 2; }
+echo '[{"name":"requests","version":"2.25.0","latest_version":"3.0.0","latest_filetype":"wheel"}]'
+-- bin/gh --
+#!/bin/sh
+echo '[]'

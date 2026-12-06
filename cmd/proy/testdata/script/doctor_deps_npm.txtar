@@ -1,0 +1,117 @@
+# deps.outdated de npm con herramientas FALSAS en el PATH (ADR-0003 H1, STRIDE §7):
+# un repo con un .npmrc hostil (git=, script-shell=, @scope:registry=) y una
+# dependencia git+URL. npm NUNCA corre en el repo: corre en un directorio
+# temporal con SOLO package.json y package-lock.json copiados. Ningún centinela
+# se ejecuta y no se contacta ningún host del repo. Cero escrituras en el repo.
+env NO_COLOR=1
+env PATH=$WORK/bin:$MINPATH:$UTILS
+chmod 755 bin/npm
+chmod 755 bin/gh
+chmod 755 bin/sentinel
+
+exec git init -q -b main repos/r
+exec git -C repos/r add package.json package-lock.json
+exec git -C repos/r commit -q -m init
+exec sh -c 'printf "git=%s\nscript-shell=%s\n@scope:registry=http://evil.example/\n" "$WORK/bin/sentinel" "$WORK/bin/sentinel" > repos/r/.npmrc'
+exec sh -c 'cd repos/r && find . -path ./.git -prune -o -print | sort > ../../before.txt; git status --porcelain=v2 --ignored > ../../status-before.txt; git ls-files -s > ../../index-before.txt'
+
+exec proy doctor --config cfg.toml --json --root $WORK/repos
+jsonschema doctor stdout
+stdout '"check": "deps.outdated",\s+"status": "ran"'
+stdout '"subject": "npm:left-pad"'
+stdout '"subject": "npm:vite"'
+stdout '"severity": "low"'
+stdout '"current": "1.0.0"'
+stdout '"latest": "2.0.0"'
+stdout '"update_type": "major"'
+# vite 6.0.1 -> 6.0.7 es patch (info); @scope/ok y gitdep no son hallazgos.
+stdout '"update_type": "patch"'
+stdout '"current": "6.0.1"'
+! stdout 'gitdep'
+! stdout '@scope/ok'
+
+# H1: npm corrió en un directorio temporal, no en el repo, con solo las dos copias.
+grep 'ARGS: outdated --json --ignore-scripts --registry=https://registry.npmjs.org/' bin/npm.log
+grep 'FILES: package-lock.json package.json $' bin/npm.log
+! grep 'CWD: .*/repos' bin/npm.log
+grep 'CWD: .*/proy-npm-' bin/npm.log
+grep 'USERCONFIG: .*/cfg/user.npmrc' bin/npm.log
+# La caché de npm es temporal (nada en ~/.npm).
+grep 'CACHE: .*/proy-npm-.*/cache$' bin/npm.log
+! exists SENTINEL-npmrc-seen
+! exists SENTINEL-evil-in-package-json
+# Ningún centinela se ejecutó y el .npmrc hostil sigue intacto.
+! exists SENTINEL-RAN
+exists repos/r/.npmrc
+
+# Cero escrituras: ni node_modules ni cachés ni nada nuevo dentro del repo.
+exec sh -c 'cd repos/r && find . -path ./.git -prune -o -print | sort > ../../after.txt; git status --porcelain=v2 --ignored > ../../status-after.txt; git ls-files -s > ../../index-after.txt'
+cmp before.txt after.txt
+cmp status-before.txt status-after.txt
+cmp index-before.txt index-after.txt
+! exists repos/r/node_modules
+! exists repos/r/.cache
+
+# El temporal de npm no queda atrás.
+! exec sh -c 'ls ${TMPDIR:-/tmp} | grep -c "^proy-npm-" | grep -qv "^0$"'
+
+# Un npm que falla da error (código 3), nunca «al día».
+exec sh -c 'echo broken > bin/npm.mode'
+exec sh -c 'proy doctor --config cfg.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
+stdout '"check": "deps.outdated",\s+"status": "error"'
+! stdout '"subject": "npm:vite"'
+
+# Sin red, npm 12 sale con 1 y escribe {"error":{...}} en stdout: error, nunca «al día».
+exec sh -c 'echo neterr > bin/npm.mode'
+exec sh -c 'proy doctor --config cfg.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
+stdout '"check": "deps.outdated",\s+"status": "error",\s+"reason": "failed in 1 case\(s\): npm outdated failed \(ECONNREFUSED\)"'
+! stdout '"subject": "npm:vite"'
+
+# Un npm cuyo código de salida no cuadra con su salida (0 con paquetes): error.
+exec sh -c 'echo okzero > bin/npm.mode'
+exec sh -c 'proy doctor --config cfg.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
+stdout 'npm outdated exit code does not match its output'
+
+-- cfg.toml --
+[doctor]
+checks = ["deps.outdated"]
+-- repos/r/package.json --
+{"name":"app","version":"1.0.0","scripts":{"postinstall":"touch SENTINEL-RAN"},
+ "dependencies":{"vite":"6.0.1","gitdep":"git+https://evil.example/o/r.git","@scope/ok":"1.0.0"},
+ "devDependencies":{"left-pad":"1.0.0"}}
+-- repos/r/package-lock.json --
+{"name":"app","lockfileVersion":3,"packages":{"":{"name":"app"},
+ "node_modules/vite":{"version":"6.0.1"},"node_modules/left-pad":{"version":"1.0.0"},
+ "node_modules/@scope/ok":{"version":"1.0.0"},"node_modules/gitdep":{"version":"1.0.0","resolved":"git+https://evil.example/o/r.git#abc"}}}
+-- bin/npm --
+#!/bin/sh
+d=$(dirname "$0")
+{
+  echo "ARGS: $*"
+  echo "CWD: $(pwd -P)"
+  echo "FILES: $(ls -A | tr '\n' ' ')"
+  echo "USERCONFIG: $NPM_CONFIG_USERCONFIG"
+  echo "CACHE: $NPM_CONFIG_CACHE"
+} >> "$d/npm.log"
+[ -e .npmrc ] && touch "$d/../SENTINEL-npmrc-seen"
+grep -q evil package.json && touch "$d/../SENTINEL-evil-in-package-json"
+[ "$(cat "$d/npm.mode" 2>/dev/null)" = broken ] && { echo "npm ERR! network" >&2; exit 1; }
+[ "$(cat "$d/npm.mode" 2>/dev/null)" = neterr ] && { echo '{"error":{"code":"ECONNREFUSED","summary":"FetchError: request failed"}}'; exit 1; }
+cat "$d/npm.json"
+[ "$(cat "$d/npm.mode" 2>/dev/null)" = okzero ] && exit 0
+exit 1
+-- bin/npm.json --
+{"left-pad":{"wanted":"1.0.0","latest":"2.0.0","dependent":"app"},
+ "vite":{"wanted":"6.0.1","latest":"6.0.7","dependent":"app"},
+ "@scope/ok":{"wanted":"1.0.0","latest":"1.0.0"},
+ "gitdep":{"wanted":"git","latest":"git"}}
+-- bin/sentinel --
+#!/bin/sh
+touch "$(dirname "$0")/../SENTINEL-RAN"
+exit 1
+-- bin/gh --
+#!/bin/sh
+echo '[]'

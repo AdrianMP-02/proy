@@ -283,6 +283,7 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 		dr, err := doctor.Run(cmd.Context(), repos, doctor.Options{
 			Runner: rn, GH: gh, Offline: cfg.Offline, GitHubDisabled: !cfg.GitHub.Enabled,
 			LongLivedBranches: cfg.GitHub.LongLivedBranches, Checks: cfg.Doctor.Checks,
+			Deps: doctor.DepsOptions{Trusted: cfg.IsTrusted, OSV: cfg.Deps.OSV, OSVAllowPrivate: cfg.OSVAllowedPrivate},
 		})
 		if err != nil {
 			return err

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,5 +220,111 @@ func TestStderrWarningsAreTerminalSafe(t *testing.T) {
 	}
 	if bytes.ContainsAny(out.Bytes(), "\x1b\x07") {
 		t.Errorf("stdout humano con escapes: %q", out.String())
+	}
+}
+
+// CERO ESCRITURAS ampliado (hito 5): `proy doctor` con deps.outdated y
+// deps.vulnerable (npm, uv y osv-scanner falsos por el Runner real) no crea
+// node_modules, .venv, cachés ni ningún fichero dentro de los repos, y npm nunca
+// corre en ellos.
+func TestDoctorDepsZeroWrites(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(name string, files map[string]string) string {
+		dir := filepath.Join(root, "repos", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // test
+			t.Fatal(err)
+		}
+		gittest.Git(t, dir, "init", "-q", "-b", "main")
+		for rel, body := range files {
+			gittest.Write(t, dir, rel, body)
+		}
+		gittest.Git(t, dir, "add", "-A")
+		gittest.Git(t, dir, "commit", "-q", "-m", "init")
+		return dir
+	}
+	lock := `{"lockfileVersion":3,"packages":{"node_modules/lodash":{"version":"4.17.15"}}}`
+	repos := []string{
+		mk("npmrepo", map[string]string{
+			"package.json": `{"dependencies":{"lodash":"^4.0.0","g":"git+https://evil.example/x.git"}}`, "package-lock.json": lock,
+			".npmrc": "git=/tmp/sentinel\nscript-shell=/tmp/sentinel\n@s:registry=http://evil.example/\n",
+		}),
+		mk("pnpmrepo", map[string]string{"package.json": `{"dependencies":{"a":"1"}}`, "pnpm-lock.yaml": "lockfileVersion: '9.0'\n"}),
+		mk("pyrepo", map[string]string{"pyproject.toml": "[project]\nname='x'\n", ".venv/pyvenv.cfg": "home = /usr/bin\n", ".venv/bin/python": "#!/bin/sh\ntouch " + filepath.Join(root, "SENTINEL") + "\n"}),
+		mk("nomanifest", map[string]string{"README.md": "x"}),
+	}
+	if err := os.Chmod(filepath.Join(repos[2], ".venv/bin/python"), 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	cwdLog := filepath.Join(root, "npm-cwd.log")
+	scripts := map[string]string{
+		"npm":         "pwd -P >> " + cwdLog + "\ntouch node_modules-not-in-repo 2>/dev/null\necho '{\"lodash\":{\"wanted\":\"4.18.1\",\"latest\":\"4.18.1\"}}'\nexit 1",
+		"uv":          "echo '[{\"name\":\"requests\",\"version\":\"2.25.0\",\"latest_version\":\"2.34.2\"}]'",
+		"osv-scanner": `[ "$1" = --version ] && { echo "osv-scanner version: 2.7.1"; exit 0; }; echo '{"results":[]}'`,
+		"gh":          `case "$1 $2" in "repo view") echo '{"visibility":"PUBLIC"}';; *) echo '[]';; esac`,
+	}
+	fakes := map[runner.Tool]string{}
+	for name, body := range scripts {
+		p := filepath.Join(bin, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil { //nolint:gosec // script de test
+			t.Fatal(err)
+		}
+		fakes[runner.Tool(name)] = p
+	}
+
+	before := map[string]string{}
+	for _, r := range repos {
+		before[r] = gittest.Snapshot(t, r)
+	}
+	time.Sleep(20 * time.Millisecond)
+
+	var out, errb bytes.Buffer
+	app := realApp(t, &out, &errb)
+	app.Resolve = func(o runner.ResolveOptions) runner.Resolved {
+		res := runner.Resolve(o)
+		for tool, p := range fakes {
+			res.Paths[tool] = p
+			delete(res.Problems, tool)
+		}
+		return res
+	}
+	if code := app.Execute([]string{"doctor", "--json", "--trust-repos", "--root", filepath.Join(root, "repos")}); code != cli.ExitOK {
+		t.Fatalf("exit %d\n%s\n%s", code, errb.String(), out.String())
+	}
+	if err := schematest.Validate(report.KindDoctor, out.Bytes()); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	for _, want := range []string{`"subject": "npm:lodash"`, `"subject": "pypi:requests"`, `"check": "deps.vulnerable"`} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("falta %s en la salida:\n%s", want, out.String())
+		}
+	}
+	for _, r := range repos {
+		if after := gittest.Snapshot(t, r); after != before[r] {
+			t.Errorf("proy doctor modificó %s\n--- antes\n%s\n--- después\n%s", filepath.Base(r), before[r], after)
+		}
+		for _, bad := range []string{"node_modules", ".cache", ".npm", "uv.lock", "node_modules-not-in-repo"} {
+			if _, err := os.Lstat(filepath.Join(r, bad)); err == nil {
+				t.Errorf("%s: apareció %s", filepath.Base(r), bad)
+			}
+		}
+	}
+	// npm corrió una vez (un repo con package.json + package-lock.json), fuera de los repos.
+	raw, err := os.ReadFile(cwdLog) //nolint:gosec // test
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Fields(string(raw))
+	if len(lines) != 1 || strings.HasPrefix(lines[0], filepath.Join(root, "repos")) {
+		t.Errorf("npm corrió en %v", lines)
+	}
+	if _, err := os.Stat(filepath.Join(root, "SENTINEL")); err == nil {
+		t.Error("el python del .venv se ejecutó")
 	}
 }
