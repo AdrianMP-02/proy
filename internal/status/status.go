@@ -42,6 +42,9 @@ type Options struct {
 	LongLivedBranches []string
 	// Offline: no se invoca gh; github.status = offline.
 	Offline bool
+	// Client es opcional: si se da, status reutiliza su caché (doctor comparte
+	// el cliente para no repetir consultas a gh).
+	Client *ghx.Client
 	// Concurrency: 0 = min(GOMAXPROCS, MaxConcurrency); nunca mayor que eso.
 	Concurrency int
 
@@ -62,7 +65,10 @@ func (o Options) Workers() int {
 // se registra en sus errors; solo la cancelación del contexto devuelve error.
 func Build(ctx context.Context, repos []discover.Repo, opts Options) ([]report.Repo, error) {
 	out := make([]report.Repo, len(repos))
-	opts.gh = ghx.New(opts.Runner, opts.GitHubHost, opts.LongLivedBranches)
+	opts.gh = opts.Client
+	if opts.gh == nil {
+		opts.gh = ghx.New(opts.Runner, opts.GitHubHost, opts.LongLivedBranches)
+	}
 	idx := make(chan int)
 	var wg sync.WaitGroup
 	for range min(opts.Workers(), max(len(repos), 1)) {

@@ -50,6 +50,21 @@ func try(dir string, extraEnv []string, args ...string) (string, error) {
 	return string(out), err
 }
 
+// Sh ejecuta script con /bin/sh en dir (con el entorno de Git de fixtures) y
+// devuelve stdout+stderr. Sirve para probar que un fix_hint, pegado en una
+// shell, no ejecuta nada inesperado.
+func Sh(t testing.TB, dir, script string) string {
+	t.Helper()
+	cmd := exec.Command("sh", "-c", script) //nolint:gosec // fixtures de test
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("sh -c %q: %v\n%s", script, err, out)
+	}
+	return string(out)
+}
+
 // Write escribe un fichero relativo a dir (crea los directorios).
 func Write(t testing.TB, dir, rel, content string) {
 	t.Helper()

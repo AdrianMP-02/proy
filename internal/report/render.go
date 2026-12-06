@@ -147,17 +147,18 @@ func RenderStatus(w io.Writer, r StatusReport) error {
 	return t.Flush()
 }
 
-// RenderDoctor escribe la tabla humana de doctor.
+// RenderDoctor escribe la tabla humana de doctor. FIX es el fix_hint (texto que
+// proy nunca ejecuta) o "-"; todo pasa por TerminalSafe.
 func RenderDoctor(w io.Writer, r DoctorReport) error {
 	if len(r.Findings) == 0 {
 		_, err := fmt.Fprintln(w, "No findings.")
 		return err
 	}
 	t := tw(w)
-	fmt.Fprintln(t, "SEVERITY\tCHECK\tREPO\tSUBJECT\tMESSAGE")
+	fmt.Fprintln(t, "SEVERITY\tCHECK\tREPO\tSUBJECT\tMESSAGE\tFIX")
 	for _, f := range r.Findings {
-		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\n", TerminalSafe(f.Severity), TerminalSafe(f.Check),
-			orDash(f.Repo), TerminalSafe(f.Subject), TerminalSafe(f.Message))
+		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\n", TerminalSafe(f.Severity), TerminalSafe(f.Check),
+			orDash(f.Repo), TerminalSafe(f.Subject), TerminalSafe(f.Message), orDash(f.FixHint))
 	}
 	return t.Flush()
 }

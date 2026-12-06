@@ -15,6 +15,8 @@ import (
 
 	"github.com/AdrianMP-02/proy/internal/config"
 	"github.com/AdrianMP-02/proy/internal/discover"
+	"github.com/AdrianMP-02/proy/internal/doctor"
+	"github.com/AdrianMP-02/proy/internal/ghx"
 	"github.com/AdrianMP-02/proy/internal/report"
 	"github.com/AdrianMP-02/proy/internal/runner"
 	"github.com/AdrianMP-02/proy/internal/status"
@@ -206,8 +208,8 @@ func (a *App) loadConfig(cmd *cobra.Command, g *globalFlags) (*config.Config, er
 }
 
 // run es el cuerpo común de status y doctor: valida la configuración, el
-// entorno (git >= 2.31, binarios seguros) y el descubrimiento. status ya lee
-// git (hito 2); doctor sigue emitiendo un informe vacío hasta el hito 4.
+// entorno (git >= 2.44, binarios seguros) y el descubrimiento. doctor se apoya
+// en status (git y PRs abiertos) y comparte con él el cliente de gh.
 func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 	cfg, err := a.loadConfig(cmd, g)
 	if err != nil {
@@ -254,7 +256,7 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 	home, _ := a.Home()
 	var out any
 	var rendered func(io.Writer) error
-	code := ExitOK
+	var code int
 	switch kind {
 	case report.KindStatus:
 		r := report.NewStatus(Version(), now, cfg.Offline)
@@ -270,6 +272,23 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 		out, rendered = r, func(w io.Writer) error { return report.RenderStatus(w, r) }
 	default:
 		r := report.NewDoctor(Version(), now, cfg.Offline)
+		gh := ghx.New(rn, cfg.GitHub.Host, cfg.GitHub.LongLivedBranches)
+		repos, err := status.Build(cmd.Context(), found.Repos, status.Options{
+			Runner: rn, GitHubHost: cfg.GitHub.Host, GitHubDisabled: !cfg.GitHub.Enabled, LongLivedBranches: cfg.GitHub.LongLivedBranches,
+			Offline: cfg.Offline, Client: gh,
+		})
+		if err != nil {
+			return err
+		}
+		dr, err := doctor.Run(cmd.Context(), repos, doctor.Options{
+			Runner: rn, GH: gh, Offline: cfg.Offline, GitHubDisabled: !cfg.GitHub.Enabled,
+			LongLivedBranches: cfg.GitHub.LongLivedBranches, Checks: cfg.Doctor.Checks,
+		})
+		if err != nil {
+			return err
+		}
+		r.Repos, r.ChecksRun, r.Summary, r.Findings = dr.Repos, dr.ChecksRun, dr.Summary, dr.Findings
+		code = a.doctorExit(dr, home, cfg.Doctor.FailOn)
 		report.SanitizeAll(&r, home)
 		out, rendered = r, func(w io.Writer) error { return report.RenderDoctor(w, r) }
 	}
@@ -304,4 +323,34 @@ func (a *App) statusExit(repos []report.Repo, home string) int {
 		return Combine(ExitOK, ExitTotal)
 	}
 	return Combine(ExitOK, ExitPartial)
+}
+
+// doctorExit combina los códigos de doctor: los de status (repos con error,
+// gh_*), 3 si algún check terminó en error y 1 si hay hallazgos con severidad
+// >= --fail-on. Gana el de mayor prioridad (ADR-0002 §5).
+func (a *App) doctorExit(dr doctor.Result, home, failOn string) int {
+	repos := make([]report.Repo, len(dr.Repos))
+	for i, r := range dr.Repos {
+		repos[i] = report.Repo{Path: r.Path, Name: r.Name, Errors: r.Errors}
+	}
+	code := a.statusExit(repos, home)
+	for _, c := range dr.ChecksRun {
+		if c.Status == doctor.StatusError {
+			a.warn("warning: check %s failed: %s", c.Check, derefStr(c.Reason))
+			code = Combine(code, ExitPartial)
+		}
+	}
+	for _, f := range dr.Findings {
+		if doctor.AtLeast(f.Severity, failOn) {
+			return Combine(code, ExitFindings)
+		}
+	}
+	return code
+}
+
+func derefStr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
