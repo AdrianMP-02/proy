@@ -228,3 +228,22 @@ func ParseCommit(out []byte) (*Commit, error) {
 	}
 	return &Commit{SHA: sha, CommittedAt: t.UTC().Format(time.RFC3339)}, nil
 }
+
+// HasRemote indica si el repo tiene configurado algún remoto (cualquier
+// `remote.<n>.url`). Solo así un repo cuenta como «sin remoto» para osv-scanner
+// (ADR-0003 §C.1): un origin ausente con otro remoto, o con una URL que proy
+// no interpreta, no es un repo sin remoto. `git config --get-regexp` sale con
+// 1 si no hay coincidencias.
+func HasRemote(ctx context.Context, r runner.Runner, dir string) (bool, error) {
+	res, err := r.Run(ctx, runner.Request{Tool: runner.Git, Dir: dir, Args: []string{"config", "--get-regexp", `^remote\..*\.(url|pushurl)$`}})
+	if err != nil {
+		return false, err
+	}
+	switch res.ExitCode {
+	case 0:
+		return true, nil
+	case 1:
+		return false, nil
+	}
+	return false, &GitError{Op: "config", ExitCode: res.ExitCode, Stderr: res.SafeStderr()}
+}
