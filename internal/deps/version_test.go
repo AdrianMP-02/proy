@@ -39,6 +39,12 @@ func TestUpdateType(t *testing.T) {
 		{"1.0rc1", "1.0.post1", UpdateOther, true},
 		{"1.0.0-rc.1", "1.0.0-rc.1.1", UpdateOther, true},
 		{"2.0.0-rc.1", "2.0.0", UpdateOther, true},
+		{"1!1.0", "2.0", UpdateOther, false}, // la época manda: 1!1.0 > 2.0
+		{"2.0", "1!1.0", UpdateMajor, true},
+		{"1!1.0", "1!1.1", UpdateMinor, true},
+		{"1!1.0", "1!1.0", UpdateOther, false},
+		{"1!1.0", "2!1.0", UpdateMajor, true},
+		{"x!1.0", "2.0", UpdateUnknown, true}, // época no numérica
 		{"weird", "other", UpdateUnknown, true},
 		{"weird", "weird", UpdateUnknown, false},
 	} {

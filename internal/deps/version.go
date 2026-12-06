@@ -16,9 +16,10 @@ const (
 // ver es una versión comparable de forma aproximada (semver y PEP 440): cola
 // numérica COMPLETA, un sufijo (prerelease o post) y sus identificadores.
 type ver struct {
-	nums []int
-	kind int
-	suf  []string // identificadores del sufijo: "beta", "10"...
+	epoch int // época PEP 440 ("1!2.0"); 0 si no hay
+	nums  []int
+	kind  int
+	suf   []string // identificadores del sufijo: "beta", "10"...
 }
 
 func isDigits(s string) bool {
@@ -65,10 +66,15 @@ func parseVer(s string) (ver, bool) {
 	if before, _, ok := strings.Cut(s, "+"); ok {
 		s = before
 	}
-	if _, after, ok := strings.Cut(s, "!"); ok { // época PEP 440
+	var v ver
+	if before, after, ok := strings.Cut(s, "!"); ok { // época PEP 440
+		n, err := strconv.Atoi(before)
+		if !isDigits(before) || err != nil {
+			return ver{}, false
+		}
+		v.epoch = n
 		s = after
 	}
-	var v ver
 	core, pre, hasPre := strings.Cut(s, "-")
 	var suffix string
 	if hasPre {
@@ -147,6 +153,9 @@ func cmpTokens(a, b []string) int {
 
 // cmpVer devuelve >0 si a > b, <0 si a < b, 0 si son iguales.
 func cmpVer(a, b ver) int {
+	if a.epoch != b.epoch {
+		return a.epoch - b.epoch
+	}
 	for i := 0; i < len(a.nums) || i < len(b.nums); i++ {
 		var x, y int
 		if i < len(a.nums) {
@@ -194,7 +203,7 @@ func updateType(current, latest string) (typ string, newer bool) {
 	switch {
 	case cmpVer(l, c) <= 0:
 		return UpdateOther, false
-	case num(l, 0) != num(c, 0):
+	case l.epoch != c.epoch, num(l, 0) != num(c, 0):
 		return UpdateMajor, true
 	case num(l, 1) != num(c, 1):
 		return UpdateMinor, true

@@ -445,6 +445,8 @@ var OSVLockfiles = []string{
 const (
 	OSVStageDir     = "@proy-osv-lockfiles@"
 	MaxOSVStageFile = 32 << 20
+	// MaxOSVStageTotal es el tope de la suma de todas las copias de lockfiles.
+	MaxOSVStageTotal = 32 << 20
 )
 
 func safeArg(args []string, i int) string {
@@ -526,10 +528,15 @@ func validateOSV(req Request) error {
 	if len(req.Stage) != lockfiles {
 		return deny("osv-scanner: staged files must be exactly the -L lockfiles")
 	}
+	total := 0
 	for _, b := range req.Stage {
 		if len(b) > MaxOSVStageFile {
 			return deny("osv-scanner: lockfile exceeds %d bytes", MaxOSVStageFile)
 		}
+		total += len(b)
+	}
+	if total > MaxOSVStageTotal {
+		return deny("osv-scanner: staged lockfiles exceed %d bytes in total", MaxOSVStageTotal)
 	}
 	if lockfiles == 0 || config != 1 || format != 1 || noResolve != 1 || offVulns > 1 || dlDBs > 1 || offVulns != dlDBs {
 		return deny("osv-scanner requires explicit lockfiles (-L), exactly one --format json, --no-resolve and --config, and the offline flags together")

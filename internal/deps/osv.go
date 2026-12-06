@@ -141,10 +141,14 @@ func (e *Engine) vulnerableRepo(ctx context.Context, t Target) Result {
 	// nunca rutas del repo: no hay carrera con un symlink o una FIFO cambiados después.
 	names := map[string]bool{}
 	stage := map[string][]byte{}
+	total := 0
 	for _, n := range paths {
 		data, err := fs.read(n, runner.MaxOSVStageFile)
 		if err != nil {
 			return failed(n + " could not be read as a regular file")
+		}
+		if total += len(data); total > runner.MaxOSVStageTotal {
+			return failed("lockfiles exceed the total size limit")
 		}
 		stage[n] = data
 		args = append(args, "-L", runner.OSVStageDir+"/"+n)
