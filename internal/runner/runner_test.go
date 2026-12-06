@@ -59,8 +59,10 @@ func runEnv(t *testing.T, tool runner.Tool, args ...string) map[string]string {
 // T04: lista blanca. Con secretos en el entorno de proy, el hijo no los ve.
 func TestEnvWhitelistNPM(t *testing.T) {
 	e := runEnv(t, runner.NPM, "--version")
-	for _, k := range []string{"NPM_TOKEN", "AWS_SECRET_ACCESS_KEY", "GH_TOKEN", "GH_HOST", "XDG_CONFIG_HOME",
-		"DBUS_SESSION_BUS_ADDRESS", "GIT_DIR", "GIT_SSH_COMMAND", "NPM_CONFIG_REGISTRY", "GOFLAGS", "GOTOOLCHAIN", "OSV_SCANNER_API"} {
+	for _, k := range []string{
+		"NPM_TOKEN", "AWS_SECRET_ACCESS_KEY", "GH_TOKEN", "GH_HOST", "XDG_CONFIG_HOME",
+		"DBUS_SESSION_BUS_ADDRESS", "GIT_DIR", "GIT_SSH_COMMAND", "NPM_CONFIG_REGISTRY", "GOFLAGS", "GOTOOLCHAIN", "OSV_SCANNER_API",
+	} {
 		if _, ok := e[k]; ok {
 			t.Errorf("npm hereda %s", k)
 		}
@@ -68,8 +70,10 @@ func TestEnvWhitelistNPM(t *testing.T) {
 	if e["PATH"] != "/usr/bin:/bin" {
 		t.Errorf("PATH no saneado: %q", e["PATH"])
 	}
-	for k, want := range map[string]string{"HOME": "/home/u", "LANG": "C", "HTTPS_PROXY": "http://p:1", "https_proxy": "http://p:1",
-		"NO_COLOR": "1", "SSL_CERT_FILE": "/c.pem", "NPM_CONFIG_USERCONFIG": "/dev/null", "NPM_CONFIG_GLOBALCONFIG": "/dev/null"} {
+	for k, want := range map[string]string{
+		"HOME": "/home/u", "LANG": "C", "HTTPS_PROXY": "http://p:1", "https_proxy": "http://p:1",
+		"NO_COLOR": "1", "SSL_CERT_FILE": "/c.pem", "NPM_CONFIG_USERCONFIG": "/dev/null", "NPM_CONFIG_GLOBALCONFIG": "/dev/null",
+	} {
 		if e[k] != want {
 			t.Errorf("%s = %q, quiero %q", k, e[k], want)
 		}
@@ -81,8 +85,10 @@ func TestEnvWhitelistNPM(t *testing.T) {
 
 func TestEnvGitHasNoGHToken(t *testing.T) {
 	e := runEnv(t, runner.Git, "version")
-	for _, k := range []string{"GH_TOKEN", "GH_HOST", "NPM_TOKEN", "AWS_SECRET_ACCESS_KEY", "GIT_DIR", "GIT_WORK_TREE",
-		"GIT_INDEX_FILE", "GIT_CEILING_DIRECTORIES", "GIT_SSH_COMMAND", "XDG_CONFIG_HOME"} {
+	for _, k := range []string{
+		"GH_TOKEN", "GH_HOST", "NPM_TOKEN", "AWS_SECRET_ACCESS_KEY", "GIT_DIR", "GIT_WORK_TREE",
+		"GIT_INDEX_FILE", "GIT_CEILING_DIRECTORIES", "GIT_SSH_COMMAND", "XDG_CONFIG_HOME",
+	} {
 		if _, ok := e[k]; ok {
 			t.Errorf("git hereda %s", k)
 		}
@@ -97,9 +103,11 @@ func TestEnvGitHasNoGHToken(t *testing.T) {
 
 func TestEnvGH(t *testing.T) {
 	e := runEnv(t, runner.GH, "api", "-i", "user")
-	for k, want := range map[string]string{"GH_TOKEN": "ghsecret", "GH_HOST": "github.com", "XDG_CONFIG_HOME": "/x",
+	for k, want := range map[string]string{
+		"GH_TOKEN": "ghsecret", "GH_HOST": "github.com", "XDG_CONFIG_HOME": "/x",
 		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/b", "GH_PROMPT_DISABLED": "1", "GH_PAGER": "cat", "GH_NO_UPDATE_NOTIFIER": "1",
-		"GIT_CONFIG_COUNT": "7"} {
+		"GIT_CONFIG_COUNT": "7",
+	} {
 		if e[k] != want {
 			t.Errorf("%s = %q, quiero %q", k, e[k], want)
 		}
