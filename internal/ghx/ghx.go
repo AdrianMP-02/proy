@@ -99,6 +99,7 @@ type Client struct {
 
 	mu     sync.Mutex
 	cache  map[string]*entry
+	vis    map[string]*visEntry
 	scopes scopesCache
 }
 

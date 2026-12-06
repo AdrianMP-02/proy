@@ -194,3 +194,25 @@ func TestReadErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestHasRemote(t *testing.T) {
+	ctx := context.Background()
+	args := []string{"config", "--get-regexp", `^remote\..*\.(url|pushurl)$`}
+	for name, tc := range map[string]struct {
+		res  runner.Result
+		want bool
+		err  bool
+	}{
+		"has remote": {runner.Result{Stdout: []byte("remote.upstream.url https://x/y.git\n")}, true, false},
+		"none":       {runner.Result{ExitCode: 1}, false, false},
+		"error":      {runner.Result{ExitCode: 128, Stderr: []byte("fatal")}, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := (&runner.Fake{}).On(tc.res, nil, runner.Git, args...)
+			got, err := gitx.HasRemote(ctx, f, "/r")
+			if got != tc.want || (err != nil) != tc.err {
+				t.Errorf("%v %v", got, err)
+			}
+		})
+	}
+}
