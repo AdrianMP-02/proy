@@ -17,6 +17,7 @@ import (
 	"github.com/AdrianMP-02/proy/internal/discover"
 	"github.com/AdrianMP-02/proy/internal/report"
 	"github.com/AdrianMP-02/proy/internal/runner"
+	"github.com/AdrianMP-02/proy/internal/status"
 )
 
 // version se fija con -ldflags "-X .../internal/cli.version=v0.1.0"; si no,
@@ -199,10 +200,9 @@ func (a *App) loadConfig(cmd *cobra.Command, g *globalFlags) (*config.Config, er
 	})
 }
 
-// run es el cuerpo común de status y doctor en el hito 1: valida la
-// configuración, el entorno (git >= 2.31, binarios seguros) y el
-// descubrimiento, y emite un informe vacío y válido. La lógica llega en los
-// hitos 2-5.
+// run es el cuerpo común de status y doctor: valida la configuración, el
+// entorno (git >= 2.31, binarios seguros) y el descubrimiento. status ya lee
+// git (hito 2); doctor sigue emitiendo un informe vacío hasta el hito 4.
 func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 	cfg, err := a.loadConfig(cmd, g)
 	if err != nil {
@@ -246,9 +246,18 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 	home, _ := a.Home()
 	var out any
 	var rendered func(io.Writer) error
+	code := ExitOK
 	switch kind {
 	case report.KindStatus:
 		r := report.NewStatus(Version(), now, cfg.Offline)
+		repos, err := status.Build(cmd.Context(), found.Repos, status.Options{
+			Runner: rn, GitHubHost: cfg.GitHub.Host, Offline: cfg.Offline,
+		})
+		if err != nil {
+			return err // cancelación: Execute responde 130
+		}
+		r.Repos = repos
+		code = a.statusExit(repos, home)
 		report.SanitizeAll(&r, home)
 		out, rendered = r, func(w io.Writer) error { return report.RenderStatus(w, r) }
 	default:
@@ -263,5 +272,26 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 	} else if err := rendered(a.Stdout); err != nil {
 		return &exitError{code: ExitTotal, msg: "cannot write output: " + err.Error()}
 	}
+	if code != ExitOK {
+		return &exitError{code: code}
+	}
 	return nil
+}
+
+// statusExit avisa por stderr de cada repo con errores y calcula el código:
+// algún repo con error = 3 (parcial); ningún repo procesado = 4 (total).
+func (a *App) statusExit(repos []report.Repo, home string) int {
+	ok, failed := status.Counts(repos)
+	for _, r := range repos {
+		for _, e := range r.Errors {
+			a.warn("warning: %s: %s: %s", report.ShortenHome(r.Path, home), e.Code, e.Message)
+		}
+	}
+	switch {
+	case failed == 0:
+		return ExitOK
+	case ok == 0:
+		return Combine(ExitOK, ExitTotal)
+	}
+	return Combine(ExitOK, ExitPartial)
 }
