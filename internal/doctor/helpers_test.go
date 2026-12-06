@@ -28,9 +28,11 @@ type pr struct {
 
 // fakeGH es un gh falso: responde a las tres formas permitidas.
 type fakeGH struct {
-	mu    sync.Mutex
-	PRs   []pr
-	API   string // respuesta de `gh api -i user`
+	mu  sync.Mutex
+	PRs []pr
+	API string // respuesta de `gh api -i user`
+	// Vis es la respuesta de `gh repo view --json visibility` (p. ej. PUBLIC); "" = error de red.
+	Vis   string
 	Fail  func(req runner.Request) *runner.Result
 	calls []string
 }
@@ -52,6 +54,12 @@ func (f *fakeGH) run(req runner.Request) (runner.Result, error) {
 	}
 	if req.Args[0] == "api" {
 		return runner.Result{Stdout: []byte(f.API)}, nil
+	}
+	if req.Args[0] == "repo" {
+		if f.Vis == "" {
+			return runner.Result{ExitCode: 1, Stderr: []byte("error connecting to api.github.com")}, nil
+		}
+		return runner.Result{Stdout: []byte(`{"visibility":"` + f.Vis + `"}`)}, nil
 	}
 	state := ""
 	for i, a := range req.Args {
@@ -91,6 +99,8 @@ type hybrid struct {
 	gh  *fakeGH
 	// gitHook permite fallar llamadas de git concretas.
 	gitHook func(runner.Request) *runner.Result
+	// tools atiende npm, uv y osv-scanner (tras validar con la lista blanca real).
+	tools func(runner.Request) (runner.Result, error)
 }
 
 func (h *hybrid) Run(ctx context.Context, req runner.Request) (runner.Result, error) {
@@ -99,6 +109,15 @@ func (h *hybrid) Run(ctx context.Context, req runner.Request) (runner.Result, er
 			return runner.Result{}, err
 		}
 		return h.gh.run(req)
+	}
+	if req.Tool == runner.NPM || req.Tool == runner.UV || req.Tool == runner.OSV {
+		if err := runner.Validate(req); err != nil {
+			return runner.Result{}, err
+		}
+		if h.tools == nil {
+			return runner.Result{}, runner.ErrToolMissing
+		}
+		return h.tools(req)
 	}
 	if h.gitHook != nil {
 		if r := h.gitHook(req); r != nil {
