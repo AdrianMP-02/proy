@@ -1,0 +1,414 @@
+// Package config carga y valida la configuración de proy (ADR-0002 §6).
+//
+// Precedencia: flags > variables PROY_* > fichero TOML > valores por defecto.
+// Las claves desconocidas son un error de configuración (código de salida 2):
+// así nadie pega un `token = ...` creyendo que se usa.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/bmatcuk/doublestar/v4"
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/AdrianMP-02/proy/internal/report"
+)
+
+// ErrInvalid envuelve todo error de configuración o de uso (código 2).
+var ErrInvalid = errors.New("invalid configuration")
+
+// Límites y valores admitidos.
+const (
+	CurrentVersion   = 1
+	maxConfigBytes   = 1 << 20
+	maxDepthLimit    = 32
+	maxTimeoutSecond = 3600
+)
+
+// KnownChecks son los checks del doctor de la fase 1 (ADR-0002 §4).
+var KnownChecks = []string{
+	"git.branch.orphan", "git.branch.merged_pr_alive", "deps.outdated", "deps.vulnerable", "gh.auth.broad_scopes",
+}
+
+// Valores enumerados.
+var (
+	osvModes  = []string{"auto", "online", "offline", "off"}
+	failLevel = []string{"none", "info", "low", "medium", "high", "critical"}
+	hostRe    = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+	secretKey = regexp.MustCompile(`(?i)token|password|passwd|secret|credential|api_?key`)
+)
+
+// Scan es la sección [scan].
+type Scan struct {
+	Roots          []string `toml:"roots"`
+	MaxDepth       int      `toml:"max_depth"`
+	FollowSymlinks bool     `toml:"follow_symlinks"`
+	Exclude        []string `toml:"exclude"`
+	Repos          []string `toml:"repos"`
+	Ignore         []string `toml:"ignore"`
+}
+
+// GitHub es la sección [github].
+type GitHub struct {
+	Enabled bool   `toml:"enabled"`
+	Host    string `toml:"host"`
+}
+
+// Deps es la sección [deps] (ADR-0003 T05/T06 y §C). Aún sin uso en el hito 1.
+type Deps struct {
+	TrustedRepos    []string `toml:"trusted_repos"`
+	OSV             string   `toml:"osv"`
+	OSVAllowPrivate []string `toml:"osv_allow_private"`
+}
+
+// Doctor es la sección [doctor].
+type Doctor struct {
+	Checks         []string `toml:"checks"`
+	FailOn         string   `toml:"fail_on"`
+	TimeoutSeconds int      `toml:"timeout_seconds"`
+}
+
+// Config es la configuración efectiva.
+type Config struct {
+	ConfigVersion int    `toml:"config_version"`
+	Scan          Scan   `toml:"scan"`
+	GitHub        GitHub `toml:"github"`
+	Deps          Deps   `toml:"deps"`
+	Doctor        Doctor `toml:"doctor"`
+
+	// Valores de ejecución (no vienen del fichero).
+	Offline     bool   `toml:"-"`
+	TrustRepos  bool   `toml:"-"`
+	DefaultRoot bool   `toml:"-"` // se usó el directorio actual por falta de configuración
+	Path        string `toml:"-"` // fichero cargado ("" si no hubo)
+}
+
+// Defaults devuelve los valores por defecto.
+func Defaults() Config {
+	return Config{
+		ConfigVersion: CurrentVersion,
+		Scan: Scan{
+			Roots:    []string{},
+			MaxDepth: 3,
+			Exclude:  []string{"**/node_modules", "**/.venv", "**/vendor", "**/target", "**/.cache"},
+			Repos:    []string{},
+			Ignore:   []string{},
+		},
+		GitHub: GitHub{Enabled: true, Host: "github.com"},
+		Deps:   Deps{TrustedRepos: []string{}, OSV: "auto", OSVAllowPrivate: []string{}},
+		Doctor: Doctor{Checks: append([]string(nil), KnownChecks...), FailOn: "none", TimeoutSeconds: 60},
+	}
+}
+
+// Flags son los valores de línea de comandos. Los campos *Set indican que el
+// flag se pasó explícitamente (aunque sea vacío).
+type Flags struct {
+	ConfigPath string
+	Roots      []string
+	Repos      []string
+	Offline    *bool
+	TrustRepos *bool
+	FailOn     *string
+}
+
+// Options son las dependencias de Load, inyectables para los tests.
+type Options struct {
+	Flags Flags
+	// Getenv por defecto os.Getenv.
+	Getenv func(string) string
+	// UserConfigDir por defecto os.UserConfigDir.
+	UserConfigDir func() (string, error)
+	// Cwd por defecto os.Getwd.
+	Cwd func() (string, error)
+	// Home por defecto os.UserHomeDir (para expandir ~).
+	Home func() (string, error)
+}
+
+func invalid(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, report.Sanitize(fmt.Sprintf(format, a...)))
+}
+
+// Load construye la configuración efectiva.
+func Load(opts Options) (*Config, error) {
+	if opts.Getenv == nil {
+		opts.Getenv = os.Getenv
+	}
+	if opts.UserConfigDir == nil {
+		opts.UserConfigDir = os.UserConfigDir
+	}
+	if opts.Cwd == nil {
+		opts.Cwd = os.Getwd
+	}
+	if opts.Home == nil {
+		opts.Home = os.UserHomeDir
+	}
+	cfg := Defaults()
+
+	// 1. Fichero.
+	path, explicit := opts.Flags.ConfigPath, opts.Flags.ConfigPath != ""
+	if !explicit {
+		if p := opts.Getenv("PROY_CONFIG"); p != "" {
+			path, explicit = p, true
+		}
+	}
+	home, _ := opts.Home()
+	if explicit {
+		path = expandHome(path, home)
+	} else if dir, err := opts.UserConfigDir(); err == nil && dir != "" {
+		path = filepath.Join(dir, "proy", "config.toml")
+	}
+	if path != "" {
+		if err := loadFile(path, &cfg, explicit); err != nil {
+			return nil, err
+		}
+	}
+
+	// 2. Variables de entorno.
+	if err := applyEnv(&cfg, opts.Getenv); err != nil {
+		return nil, err
+	}
+
+	// 3. Flags.
+	f := opts.Flags
+	if f.Roots != nil {
+		cfg.Scan.Roots = f.Roots
+	}
+	if f.Repos != nil {
+		cfg.Scan.Repos = f.Repos
+	}
+	if f.Offline != nil {
+		cfg.Offline = *f.Offline
+	}
+	if f.TrustRepos != nil {
+		cfg.TrustRepos = *f.TrustRepos
+	}
+	if f.FailOn != nil {
+		cfg.Doctor.FailOn = *f.FailOn
+	}
+
+	if err := cfg.normalize(home, opts.Cwd); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+func loadFile(path string, cfg *Config, mustExist bool) error {
+	fh, err := os.Open(path) //nolint:gosec // la ruta la elige el usuario (flag, env o ruta por defecto)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && !mustExist {
+			return nil
+		}
+		return invalid("cannot open config file: %v", pathError(err))
+	}
+	defer func() { _ = fh.Close() }()
+	data, err := io.ReadAll(io.LimitReader(fh, maxConfigBytes+1))
+	if err != nil {
+		return invalid("cannot read config file: %v", pathError(err))
+	}
+	if len(data) > maxConfigBytes {
+		return invalid("config file larger than %d bytes", maxConfigBytes)
+	}
+	dec := toml.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(cfg); err != nil {
+		return describeDecodeError(err)
+	}
+	cfg.Path = path
+	return nil
+}
+
+func pathError(err error) error {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Err // sin la ruta
+	}
+	return err
+}
+
+// describeDecodeError nunca reproduce el contenido del fichero (podría llevar
+// un secreto pegado): solo claves y posiciones.
+func describeDecodeError(err error) error {
+	var strict *toml.StrictMissingError
+	if errors.As(err, &strict) {
+		var parts []string
+		for _, de := range strict.Errors {
+			row, _ := de.Position()
+			key := strings.Join(de.Key(), ".")
+			msg := fmt.Sprintf("unknown key %q (line %d)", key, row)
+			if secretKey.MatchString(key) {
+				msg += ": credentials are never read from the config file"
+			}
+			parts = append(parts, msg)
+		}
+		return invalid("%s", strings.Join(parts, "; "))
+	}
+	var de *toml.DecodeError
+	if errors.As(err, &de) {
+		row, col := de.Position()
+		return invalid("config file syntax error at line %d, column %d", row, col)
+	}
+	return invalid("config file: %v", err)
+}
+
+func applyEnv(cfg *Config, getenv func(string) string) error {
+	if v := getenv("PROY_ROOT"); v != "" {
+		cfg.Scan.Roots = filepath.SplitList(v)
+	}
+	if v := getenv("PROY_REPO"); v != "" {
+		cfg.Scan.Repos = filepath.SplitList(v)
+	}
+	for _, b := range []struct {
+		name string
+		dst  *bool
+	}{{"PROY_OFFLINE", &cfg.Offline}, {"PROY_TRUST_REPOS", &cfg.TrustRepos}} {
+		if v := getenv(b.name); v != "" {
+			p, err := strconv.ParseBool(v)
+			if err != nil {
+				return invalid("%s must be a boolean", b.name)
+			}
+			*b.dst = p
+		}
+	}
+	if v := getenv("PROY_FAIL_ON"); v != "" {
+		cfg.Doctor.FailOn = v
+	}
+	return nil
+}
+
+func expandHome(p, home string) string {
+	if home == "" {
+		return p
+	}
+	switch {
+	case p == "~":
+		return home
+	case strings.HasPrefix(p, "~/"):
+		return filepath.Join(home, p[2:])
+	}
+	return p
+}
+
+func oneOf(v string, set []string) bool {
+	for _, s := range set {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Config) normalize(home string, cwd func() (string, error)) error {
+	if c.ConfigVersion != CurrentVersion {
+		return invalid("config_version must be %d (got %d)", CurrentVersion, c.ConfigVersion)
+	}
+	if c.Scan.MaxDepth < 0 || c.Scan.MaxDepth > maxDepthLimit {
+		return invalid("scan.max_depth must be between 0 and %d", maxDepthLimit)
+	}
+	if c.Scan.FollowSymlinks {
+		return invalid("scan.follow_symlinks = true is not supported in phase 1 (symlinks are never followed)")
+	}
+	if !hostRe.MatchString(c.GitHub.Host) {
+		return invalid("github.host must be a plain host name")
+	}
+	if !oneOf(c.Deps.OSV, osvModes) {
+		return invalid("deps.osv must be one of %s", strings.Join(osvModes, ", "))
+	}
+	if !oneOf(c.Doctor.FailOn, failLevel) {
+		return invalid("fail_on must be one of %s", strings.Join(failLevel, ", "))
+	}
+	if c.Doctor.TimeoutSeconds < 1 || c.Doctor.TimeoutSeconds > maxTimeoutSecond {
+		return invalid("doctor.timeout_seconds must be between 1 and %d", maxTimeoutSecond)
+	}
+	for _, ch := range c.Doctor.Checks {
+		if !oneOf(ch, KnownChecks) {
+			return invalid("unknown check %q in doctor.checks", ch)
+		}
+	}
+
+	wd, err := cwd()
+	if err != nil {
+		return invalid("cannot determine the current directory")
+	}
+	abs := func(list []string) ([]string, error) {
+		out := make([]string, 0, len(list))
+		for _, p := range list {
+			if p == "" {
+				return nil, invalid("empty path in configuration")
+			}
+			p = expandHome(p, home)
+			if !filepath.IsAbs(p) {
+				p = filepath.Join(wd, p)
+			}
+			out = append(out, filepath.Clean(p))
+		}
+		return out, nil
+	}
+	if c.Scan.Roots, err = abs(c.Scan.Roots); err != nil {
+		return err
+	}
+	if c.Scan.Repos, err = abs(c.Scan.Repos); err != nil {
+		return err
+	}
+	// Globs: se expande ~ y se validan; los relativos se dejan como están
+	// (exclude) o se anclan al cwd (rutas de repos).
+	globs := func(name string, list []string, anchor bool) ([]string, error) {
+		out := make([]string, 0, len(list))
+		for _, g := range list {
+			g = expandHome(g, home)
+			if anchor && !filepath.IsAbs(g) && !strings.HasPrefix(g, "**") {
+				g = filepath.Join(wd, g)
+			}
+			if !doublestar.ValidatePattern(g) {
+				return nil, invalid("invalid glob %q in %s", g, name)
+			}
+			out = append(out, g)
+		}
+		return out, nil
+	}
+	if c.Scan.Exclude, err = globs("scan.exclude", c.Scan.Exclude, false); err != nil {
+		return err
+	}
+	if c.Scan.Ignore, err = globs("scan.ignore", c.Scan.Ignore, true); err != nil {
+		return err
+	}
+	if c.Deps.TrustedRepos, err = globs("deps.trusted_repos", c.Deps.TrustedRepos, true); err != nil {
+		return err
+	}
+	if c.Deps.OSVAllowPrivate, err = globs("deps.osv_allow_private", c.Deps.OSVAllowPrivate, true); err != nil {
+		return err
+	}
+
+	if len(c.Scan.Roots) == 0 && len(c.Scan.Repos) == 0 {
+		c.Scan.Roots = []string{filepath.Clean(wd)}
+		c.DefaultRoot = true
+	}
+	return nil
+}
+
+// MatchAny indica si la ruta canónica path casa con algún patrón.
+func MatchAny(patterns []string, path string) bool {
+	for _, p := range patterns {
+		if ok, _ := doublestar.PathMatch(p, path); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// IsTrusted indica si un repo es de confianza para ejecutar herramientas
+// dentro de él (ADR-0003 T05/T06): --trust-repos o trusted_repos.
+func (c *Config) IsTrusted(canonicalRepo string) bool {
+	return c.TrustRepos || MatchAny(c.Deps.TrustedRepos, canonicalRepo)
+}
+
+// OSVAllowedPrivate indica si osv_allow_private cubre el repo (ADR-0003 §C).
+func (c *Config) OSVAllowedPrivate(canonicalRepo string) bool {
+	return MatchAny(c.Deps.OSVAllowPrivate, canonicalRepo)
+}
