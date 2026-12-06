@@ -1,0 +1,71 @@
+# proy doctor con git real y un gh FALSO: rama huérfana, rama de un PR fusionado
+# (merge commit), nombres hostiles sin fix_hint, broad_scopes y --fail-on.
+env NO_COLOR=1
+env P=ghp
+env GH_TOKEN=${P}_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE12
+env PATH=$WORK/bin:$PATH
+chmod 755 bin/gh
+
+exec git init -q -b main repos/r
+exec git -C repos/r commit -q --allow-empty -m init
+exec git -C repos/r remote add origin https://github.com/o/r.git
+exec git -C repos/r update-ref refs/remotes/origin/main HEAD
+exec git -C repos/r symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+exec git -C repos/r branch --set-upstream-to=origin/main main
+exec git -C repos/r checkout -q -b feature
+exec git -C repos/r commit -q --allow-empty -m feature
+exec git -C repos/r checkout -q main
+exec git -C repos/r merge -q --no-ff -m merge feature
+exec git -C repos/r branch lonely main
+# Nombre hostil: su PR también está fusionado; nunca debe haber fix_hint ni ejecutarse nada.
+exec sh -c 'git -C repos/r update-ref "refs/heads/x\$(touch\${IFS}PWNED)" feature'
+exec sh -c 'git -C repos/r rev-parse feature > bin/oid'
+
+exec sh -c 'proy doctor --root $WORK/repos >out.txt 2>err.txt; echo code=$?'
+stdout 'code=0'
+exec cat out.txt
+stdout 'SEVERITY +CHECK +REPO +SUBJECT +MESSAGE +FIX'
+stdout '(?m)^medium +gh.auth.broad_scopes +- +scopes .*delete_repo'
+stdout '(?m)^low +git.branch.merged_pr_alive .* feature +PR #7 was merged .*git branch -d -- ''feature''$'
+stdout '(?m)^low +git.branch.orphan .* lonely '
+! stdout '\x1b'
+exec cat err.txt
+! stdout .
+! exists repos/r/PWNED
+! exists PWNED
+
+exec proy doctor --json --root $WORK/repos
+jsonschema doctor stdout
+stdout '"kind": "doctor"'
+stdout '"check": "gh.auth.broad_scopes",\s+"status": "ran"'
+stdout '"fix_hint": "git branch -d -- ''feature''"'
+stdout '"scopes_excess": \['
+stdout '"delete_repo"'
+! stdout 'ghp_'
+! stdout 'login'
+# Los nombres hostiles no llevan fix_hint.
+! stdout 'git branch -d -- ''x'
+
+# --fail-on: 1 con hallazgos >= umbral, 0 si no.
+! exec proy doctor --json --root $WORK/repos --fail-on low
+exec proy doctor --json --root $WORK/repos --fail-on high
+exec proy doctor --json --root $WORK/repos --fail-on none
+! exec proy doctor --root $WORK/repos --fail-on bogus
+stderr 'fail_on|fail-on'
+
+# gh solo recibió las tres formas permitidas.
+! exec grep -v -E '^(pr list -R github.com/o/r --state (open|merged) --json [A-Za-z,]+ --limit [0-9]+|api -i user)$' bin/gh.log
+
+-- bin/gh --
+#!/bin/sh
+d=$(dirname "$0")
+echo "$@" >> "$d/gh.log"
+case "$*" in
+"api -i user")
+  printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, delete_repo\r\n\r\n{"login":"u"}' ;;
+*"--state merged"*)
+  oid=$(cat "$d/oid")
+  printf '[{"number":7,"title":"t","url":"","state":"MERGED","isDraft":false,"headRefName":"feature","baseRefName":"main","isCrossRepository":false,"updatedAt":"2026-12-05T09:00:00Z","mergedAt":"2026-12-05T09:00:00Z","headRefOid":"%s"},' "$oid"
+  printf '{"number":8,"title":"t","url":"","state":"MERGED","isDraft":false,"headRefName":"x$(touch${IFS}PWNED)","baseRefName":"main","isCrossRepository":false,"updatedAt":"2026-12-05T09:00:00Z","mergedAt":"2026-12-05T09:00:00Z","headRefOid":"%s"}]' "$oid" ;;
+*) echo '[]' ;;
+esac

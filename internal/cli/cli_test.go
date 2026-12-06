@@ -109,7 +109,7 @@ func TestHumanOutput(t *testing.T) {
 		t.Fatalf("%d %q", code, h.stdout)
 	}
 	h = newHarness(t, goodGit)
-	if code := h.run("doctor", "--root", h.cwd); code != 0 || !strings.Contains(h.stdout.String(), "No findings") {
+	if code := h.run("doctor", "--offline", "--root", h.cwd); code != 0 || !strings.Contains(h.stdout.String(), "No findings") {
 		t.Fatalf("%d %q", code, h.stdout)
 	}
 }
