@@ -1,0 +1,95 @@
+# proy status con gh FALSO en el PATH (sin red): PRs, pilas de 3, ciclo, repo
+# duplicado (una sola consulta), texto hostil sanitizado, GH_TOKEN solo en gh
+# y gh ejecutado desde un directorio neutral (T03, T16).
+env NO_COLOR=1
+env GH_TOKEN=ghp_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE12
+env PATH=$WORK/bin:$PATH
+chmod 755 bin/gh
+
+# Pila de 3 (41 <- 42 <- 43), rama actual = cabeza del 43.
+exec git init -q -b c repos/stack
+exec git -C repos/stack commit -q --allow-empty -m init
+exec git -C repos/stack remote add origin https://github.com/o/stack.git
+# El mismo owner/repo desde otra ruta (y con otras mayúsculas): una sola consulta.
+exec git init -q -b main repos/stack-copy
+exec git -C repos/stack-copy commit -q --allow-empty -m init
+exec git -C repos/stack-copy remote add origin git@github.com:O/Stack.git
+# Ciclo: 1 (a sobre b) y 2 (b sobre a).
+exec git init -q -b main repos/cycle
+exec git -C repos/cycle commit -q --allow-empty -m init
+exec git -C repos/cycle remote add origin https://github.com/o/cycle.git
+# Un repo sin remoto y otro con host ajeno: gh no se invoca.
+exec git init -q -b main repos/local
+exec git -C repos/local commit -q --allow-empty -m init
+exec git init -q -b main repos/foreign
+exec git -C repos/foreign commit -q --allow-empty -m init
+exec git -C repos/foreign remote add origin https://evil.example/o/foreign.git
+
+exec sh -c 'proy status --root $WORK/repos >out.txt 2>err.txt; echo code=$?'
+stdout 'code=0'
+exec cat out.txt
+stdout 'REPO +BRANCH +UPSTREAM +AHEAD +BEHIND +DIRTY +STASH +PRS +BASE +NOTES'
+stdout 'stack +c .* 3 stack:3 +#43>b +'
+stdout 'cycle +main .* 2 cycle +-'
+stdout 'local +main .* +- +-'
+stdout 'foreign +main .* +- +-'
+# Texto hostil de GitHub (OSC 52, CSI, bidi, DEL) no llega a la terminal.
+! stdout '\x1b'
+! stdout '\x07'
+! stdout '\x{202e}'
+! stdout 'QUJD'
+exec cat err.txt
+! stdout .
+
+exec proy status --json --root $WORK/repos
+jsonschema status stdout
+stdout '"status": "ok"'
+stdout '"current_pr": 43'
+stdout '"stacked_on": 42'
+stdout '"stacked_on": 41'
+stdout '"status": "not_github"'
+stdout '"relation": null'
+# Saneado en el JSON: sin escapes de control, sin bidi.
+! stdout '\\u001b'
+! stdout '\\u0007'
+! stdout '\x{202e}'
+! stdout 'ghp_'
+! stderr .
+
+# Se consultó una vez por owner/repo distinto (stack, cycle): 2 llamadas, no 3 ni 5.
+exec sh -c 'wc -l < bin/gh.log | tr -d " "'
+stdout '^4$'
+# (2 ejecuciones x 2 repos distintos; stack-copy reutiliza la caché.)
+exec grep -ic 'pr list -R github.com/o/stack --state open --json' bin/gh.log
+stdout '^2$'
+! exec grep -i 'evil.example' bin/gh.log
+# gh corrió siempre en un directorio neutral, nunca en un repo ni en el cwd.
+exec grep -c 'proy-gh-' bin/gh.pwd
+stdout '^4$'
+! exec grep -F 'repos' bin/gh.pwd
+# gh recibió el token (por eso funciona), pero nunca se imprimió ni se registró.
+exec grep -c token-present bin/gh.token
+stdout '^4$'
+! exec grep -F ghp_ bin/gh.log
+! exec grep -F ghp_ bin/gh.pwd
+
+-- bin/gh --
+#!/bin/sh
+d=$(dirname "$0")
+echo "$@" >> "$d/gh.log"
+pwd >> "$d/gh.pwd"
+[ -n "$GH_TOKEN" ] && echo token-present >> "$d/gh.token"
+t=$(echo "$4" | tr 'A-Z/' 'a-z_')
+[ -f "$d/resp/$t.err" ] && { cat "$d/resp/$t.err" >&2; exit "$(cat "$d/resp/$t.code")"; }
+cat "$d/resp/$t.json"
+-- bin/resp/github.com_o_stack.json --
+[
+ {"number":43,"title":"top \u001b]52;c;QUJD\u0007 ‮evil\u007f","url":"https://github.com/o/stack/pull/43","state":"OPEN","isDraft":true,"headRefName":"c","baseRefName":"b‮","isCrossRepository":false,"reviewDecision":"","statusCheckRollup":[{"status":"IN_PROGRESS","conclusion":""}],"updatedAt":"2026-12-05T09:00:00Z"},
+ {"number":41,"title":"base","url":"https://github.com/o/stack/pull/41","state":"OPEN","isDraft":false,"headRefName":"a","baseRefName":"main","isCrossRepository":false,"reviewDecision":"APPROVED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"}],"updatedAt":"2026-12-04T09:00:00Z"},
+ {"number":42,"title":"mid","url":"https://github.com/o/stack/pull/42","state":"OPEN","isDraft":false,"headRefName":"b‮","baseRefName":"a","isCrossRepository":false,"reviewDecision":"","statusCheckRollup":[],"updatedAt":"2026-12-05T09:00:00Z"}
+]
+-- bin/resp/github.com_o_cycle.json --
+[
+ {"number":1,"title":"one","url":"https://github.com/o/cycle/pull/1","state":"OPEN","isDraft":false,"headRefName":"a","baseRefName":"b","isCrossRepository":false,"reviewDecision":"","statusCheckRollup":[],"updatedAt":"2026-12-05T09:00:00Z"},
+ {"number":2,"title":"two","url":"https://github.com/o/cycle/pull/2","state":"OPEN","isDraft":false,"headRefName":"b","baseRefName":"a","isCrossRepository":false,"reviewDecision":"","statusCheckRollup":[],"updatedAt":"2026-12-05T09:00:00Z"}
+]

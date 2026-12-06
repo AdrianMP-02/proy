@@ -1,0 +1,67 @@
+# --offline, offline = true en el fichero y PROY_OFFLINE: gh NO se lanza nunca
+# y github.status es offline (precedencia flags > env > fichero).
+env NO_COLOR=1
+env PATH=$WORK/bin:$PATH
+env XDG_CONFIG_HOME=$WORK/xdg
+chmod 755 bin/gh
+
+exec git init -q -b main repos/gh
+exec git -C repos/gh commit -q --allow-empty -m init
+exec git -C repos/gh remote add origin https://github.com/o/gh.git
+exec git init -q -b main repos/foreign
+exec git -C repos/foreign commit -q --allow-empty -m init
+exec git -C repos/foreign remote add origin https://evil.example/o/foreign.git
+exec git init -q -b main repos/local
+exec git -C repos/local commit -q --allow-empty -m init
+
+# 1. Flag.
+exec sh -c 'proy status --offline --json --root $WORK/repos >out.json 2>err.txt; echo code=$?'
+stdout 'code=0'
+exec cat out.json
+jsonschema status out.json
+stdout '"offline": true'
+stdout '"status": "offline"'
+stdout '"status": "not_github"'
+! exists bin/gh.log
+exec cat err.txt
+! stdout .
+
+# 2. Variable de entorno.
+env PROY_OFFLINE=1
+exec proy status --json --root $WORK/repos
+stdout '"offline": true'
+! exists bin/gh.log
+# El flag gana a la variable.
+exec proy status --offline=false --json --root $WORK/repos
+stdout '"offline": false'
+stdout '"status": "ok"'
+exists bin/gh.log
+rm bin/gh.log
+env PROY_OFFLINE=
+
+# 3. Fichero de configuración.
+mkdir xdg/proy
+cp config.toml xdg/proy/config.toml
+exec proy status --json --root $WORK/repos
+stdout '"offline": true'
+stdout '"status": "offline"'
+! exists bin/gh.log
+# La variable gana al fichero.
+env PROY_OFFLINE=false
+exec proy status --json --root $WORK/repos
+stdout '"offline": false'
+exists bin/gh.log
+env PROY_OFFLINE=
+
+# Tabla humana: columna PRS en offline.
+exec proy status --root $WORK/repos
+stdout 'gh .* offline'
+
+-- config.toml --
+config_version = 1
+offline = true
+-- bin/gh --
+#!/bin/sh
+d=$(dirname "$0")
+echo "$@" >> "$d/gh.log"
+echo '[]'
