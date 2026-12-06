@@ -39,13 +39,13 @@ func TestValidateAllowed(t *testing.T) {
 		req(runner.GH, "api", "--hostname", "ghe.example.com", "-i", "user"),
 		req(runner.GH, "pr", "list", "-R", "github.com/o/r", "--state", "merged", "--json", "number,headRefOid,mergedAt", "--limit", "1000"),
 		req(runner.NPM, "--version"),
-		req(runner.NPM, "outdated", "--json", "--registry=https://registry.npmjs.org/", "--ignore-scripts"),
-		req(runner.NPM, "outdated", "--json", "--registry=https://registry.npmjs.org/", "--ignore-scripts", "--offline"),
+		npmOutdated(),
 		req(runner.UV, "--version"),
-		req(runner.UV, "--no-config", "pip", "list", "--outdated", "--format", "json", "--index-url", "https://pypi.org/simple", "--python", "/r/.venv"),
+		req(runner.UV, uvArgs("/r/.venv/bin/python")...),
 		req(runner.OSV, "--version"),
-		req(runner.OSV, "scan", "source", "--format", "json", "--config", "/tmp/e.toml", "-L", "/r/package-lock.json", "-L", "/r/uv.lock"),
-		req(runner.OSV, "--format", "json", "--config", "/tmp/e.toml", "--lockfile", "/r/a.lock", "--offline"),
+		req(runner.OSV, osvArgs("/r/package-lock.json")...),
+		req(runner.OSV, osvArgs("/r/package-lock.json", "/r/uv.lock", "/r/pnpm-lock.yaml", "/r/yarn.lock", "/r/gradle.lockfile", "/r/pubspec.lock")...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), runner.OSVFlagOfflineVulns, runner.OSVFlagDownloadDBs)...),
 	}
 	for _, r := range ok {
 		if err := runner.Validate(r); err != nil {
@@ -145,27 +145,77 @@ func TestValidateDenied(t *testing.T) {
 		req(runner.GH, "repo", "view", "-R", "github.com/o/r"),
 		req(runner.GH, "repo", "delete", "-R", "github.com/o/r", "--json", "visibility"),
 		req(runner.NPM, "install"),
+		req(runner.NPM, "ci"),
+		req(runner.NPM, "run", "build"),
+		req(runner.NPM, "exec", "--", "evil"),
+		req(runner.NPM, "x", "evil"),
 		req(runner.NPM, "outdated"),
-		req(runner.NPM, "outdated", "--json", "--registry=https://evil/", "--ignore-scripts"),
-		req(runner.NPM, "outdated", "--json", "--registry=https://registry.npmjs.org/"),
-		req(runner.NPM, "outdated", "--json", "--registry=https://registry.npmjs.org/", "--ignore-scripts", "foo"),
-		req(runner.NPM, "outdated", "--json", "--registry=https://registry.npmjs.org/", "--ignore-scripts", "--userconfig=x"),
+		npmOutdatedWith(func(r *runner.Request) { r.Args[2] = "--registry=https://evil/" }),
+		npmOutdatedWith(func(r *runner.Request) { r.Args = r.Args[:3] }), // sin --registry
+		npmOutdatedWith(func(r *runner.Request) { r.Args = append(r.Args, "foo") }),
+		npmOutdatedWith(func(r *runner.Request) { r.Args = append(r.Args, "--userconfig=x") }),
+		npmOutdatedWith(func(r *runner.Request) { r.Args = append(r.Args, "--globalconfig=/x") }),
+		npmOutdatedWith(func(r *runner.Request) { r.Args = append(r.Args, "--script-shell=/x") }),
+		npmOutdatedWith(func(r *runner.Request) { r.Args = append(r.Args, "--git=/x") }),
+		npmOutdatedWith(func(r *runner.Request) { r.Args = append(r.Args, "--prefix=/x") }),
+		npmOutdatedWith(func(r *runner.Request) { r.Args = append(r.Args, "--offline") }),
+		npmOutdatedWith(func(r *runner.Request) { r.Args[3] = "--json" }), // repetido, falta --ignore-scripts
+		npmOutdatedWith(func(r *runner.Request) { r.Dir = "/some/repo" }),
+		npmOutdatedWith(func(r *runner.Request) { r.Stage = nil }),
+		npmOutdatedWith(func(r *runner.Request) { delete(r.Stage, "package-lock.json") }),
+		npmOutdatedWith(func(r *runner.Request) { r.Stage[".npmrc"] = []byte("git=/x") }),
+		npmOutdatedWith(func(r *runner.Request) { r.Stage = map[string][]byte{"package.json": {}, ".npmrc": {}} }),
+		{Tool: runner.NPM, Args: []string{"--version"}, Dir: "/some/repo"},
+		{Tool: runner.UV, Args: uvArgs("/r/.venv/bin/python"), Stage: map[string][]byte{"x": nil}},
 		req(runner.NPM),
 		req(runner.UV, "pip", "install", "x"),
-		req(runner.UV, "--no-config", "pip", "list", "--outdated", "--format", "json", "--index-url", "https://evil/simple", "--python", "/r/.venv"),
-		req(runner.UV, "--no-config", "pip", "list", "--outdated", "--format", "json", "--index-url", "https://pypi.org/simple", "--python", "rel/.venv"),
+		req(runner.UV, "sync"),
+		req(runner.UV, "run", "x"),
+		req(runner.UV, "add", "x"),
+		req(runner.UV, "--no-config", "pip", "sync", "r.txt"),
+		req(runner.UV, "--no-config", "pip", "list", "--outdated", "--format", "json", "--index-url", "https://evil/simple", "--python", "/r/.venv/bin/python"),
+		req(runner.UV, "--no-config", "pip", "list", "--outdated", "--format", "json", "--index-url", "https://pypi.org/simple", "--python", "rel/.venv/bin/python"),
+		req(runner.UV, "--no-config", "pip", "list", "--outdated", "--format", "json", "--index-url", "https://pypi.org/simple", "--python", "/r/.venv"),
+		req(runner.UV, "--no-config", "pip", "list", "--outdated", "--format", "json", "--index-url", "https://pypi.org/simple", "--python", "/usr/bin/python3"),
 		req(runner.UV, "--no-config", "pip", "list", "--outdated", "--format", "json", "--index-url", "https://pypi.org/simple", "--python", "-x"),
+		req(runner.UV, append(uvArgs("/r/.venv/bin/python"), "--extra-index-url", "https://evil")...),
+		req(runner.UV, "pip", "list", "--outdated", "--format", "json", "--index-url", "https://pypi.org/simple", "--python", "/r/.venv/bin/python"), // sin --no-config
 		req(runner.UV, "--no-config", "pip"),
 		req(runner.OSV, "scan", "source", "-r", "/r"),
-		req(runner.OSV, "scan", "source", "--format", "json", "--config", "/tmp/e.toml"),
-		req(runner.OSV, "scan", "source", "--format", "json", "-L", "/r/a.lock"),
-		req(runner.OSV, "scan", "source", "--format", "table", "--config", "/tmp/e.toml", "-L", "/r/a.lock"),
-		req(runner.OSV, "scan", "source", "--config", "/tmp/e.toml", "--config", "/tmp/f.toml", "-L", "/r/a.lock"),
-		req(runner.OSV, "scan", "source", "--config", "/tmp/e.toml", "-L", "rel.lock"),
-		req(runner.OSV, "scan", "source", "--config", "/tmp/e.toml", "-L"),
-		req(runner.OSV, "scan", "source", "--config", "/tmp/e.toml", "-L", "/r/a.lock", "--experimental-all-packages"),
-		req(runner.OSV, "scan", "source", "--config", "/tmp/e.toml", "-L", "/r/a.lock", "--insecure"),
-		req(runner.OSV, "scan", "source", "--config", "/tmp/e.toml", "-L", "/r/a\nlock"),
+		req(runner.OSV, "scan", "-L", "/r/package-lock.json"),
+		req(runner.OSV, "source", "-L", "/r/package-lock.json"),
+		req(runner.OSV, "--format", "json", "--no-resolve", "--config", runner.OSVEmptyConfig, "-L", "/r/uv.lock"), // sin scan source
+		req(runner.OSV, "scan", "source", "--format", "json", "--no-resolve", "--config", runner.OSVEmptyConfig),
+		req(runner.OSV, "scan", "source", "--format", "json", "--no-resolve", "-L", "/r/uv.lock"),
+		req(runner.OSV, "scan", "source", "--no-resolve", "--config", runner.OSVEmptyConfig, "-L", "/r/uv.lock"),
+		req(runner.OSV, "scan", "source", "--format", "json", "--config", runner.OSVEmptyConfig, "-L", "/r/uv.lock"),
+		req(runner.OSV, "scan", "source", "--format", "table", "--no-resolve", "--config", runner.OSVEmptyConfig, "-L", "/r/uv.lock"),
+		req(runner.OSV, "scan", "source", "--format", "json", "--no-resolve", "--config", "/repo/osv-scanner.toml", "-L", "/r/uv.lock"),
+		req(runner.OSV, "scan", "source", "--format", "json", "--no-resolve", "--config", "/tmp/e.toml", "-L", "/r/uv.lock"),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--config", runner.OSVEmptyConfig)...),
+		req(runner.OSV, "scan", "source", "--format", "json", "--no-resolve", "--config", runner.OSVEmptyConfig, "-L", "rel/uv.lock"),
+		req(runner.OSV, "scan", "source", "--format", "json", "--no-resolve", "--config", runner.OSVEmptyConfig, "-L", "/r/../etc/uv.lock"),
+		req(runner.OSV, "scan", "source", "--format", "json", "--no-resolve", "--config", runner.OSVEmptyConfig, "-L"),
+		req(runner.OSV, osvArgs("/r/Cargo.lock")...),
+		req(runner.OSV, osvArgs("/r/go.mod")...),
+		req(runner.OSV, osvArgs("/r/pom.xml")...),
+		req(runner.OSV, osvArgs("/r/package.json")...),
+		req(runner.OSV, osvArgs("/etc/passwd")...),
+		req(runner.OSV, osvArgs("/r/uv.lock", "/r/uv.lock")...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--lockfile", "/r/yarn.lock")...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--experimental-all-packages")...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--x-plugins", "x")...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--x-exclude", "x")...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--insecure")...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--data-source", "native")...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--maven-registry", "http://evil")...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), "-r")...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--call-analysis", "go")...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--offline")...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), runner.OSVFlagOfflineVulns)...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), runner.OSVFlagDownloadDBs)...),
+		req(runner.OSV, append(osvArgs("/r/uv.lock"), "/r")...),
+		req(runner.OSV, osvArgs("/r/a\nlock")...),
 		req(runner.Git, "version\x00"),
 	}
 	for _, r := range bad {
@@ -185,4 +235,34 @@ func TestValidateErrorsAreInformative(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "fetch") {
 		t.Fatalf("error poco informativo: %v", err)
 	}
+}
+
+// npmOutdated es la única invocación de npm permitida.
+func npmOutdated() runner.Request {
+	return runner.Request{
+		Tool: runner.NPM,
+		Args: []string{"outdated", "--json", "--ignore-scripts", runner.NPMRegistry},
+		Stage: map[string][]byte{
+			runner.NPMStagePackage: []byte("{}"),
+			runner.NPMStageLock:    []byte("{}"),
+		},
+	}
+}
+
+func npmOutdatedWith(mod func(*runner.Request)) runner.Request {
+	r := npmOutdated()
+	mod(&r)
+	return r
+}
+
+func uvArgs(python string) []string {
+	return []string{"--no-config", "pip", "list", "--outdated", "--format", "json", "--index-url", "https://pypi.org/simple", "--python", python}
+}
+
+func osvArgs(lockfiles ...string) []string {
+	a := []string{"scan", "source", "--format", "json", "--no-resolve", "--config", runner.OSVEmptyConfig}
+	for _, l := range lockfiles {
+		a = append(a, "-L", l)
+	}
+	return a
 }

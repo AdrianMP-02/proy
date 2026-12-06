@@ -221,18 +221,23 @@ func (r *Real) exec(parent context.Context, req Request, extra []ConfigPair) (Re
 	ctx, cancel := context.WithTimeout(parent, r.opts.Timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, bin, args...) //nolint:gosec // binario resuelto por Resolve y args validados por la lista blanca
-	cmd.Dir = req.Dir
-	if req.Tool == GH {
-		// T03: gh nunca corre dentro de un repo: directorio neutral 0700 por ejecución.
-		neutral, err := os.MkdirTemp("", "proy-gh-")
-		if err != nil {
-			return Result{}, fmt.Errorf("creating neutral directory: %w", err)
-		}
-		defer func() { _ = os.RemoveAll(neutral) }()
-		cmd.Dir = neutral
+	ws, err := r.workspace(req)
+	if err != nil {
+		return Result{}, err
 	}
-	cmd.Env = BuildEnv(req.Tool, r.opts.Environ(), extra, r.opts.ForbiddenRoots)
+	defer ws.cleanup()
+	if len(ws.argRepl) > 0 {
+		args = append([]string(nil), args...)
+		for i, a := range args {
+			if v, ok := ws.argRepl[a]; ok {
+				args[i] = v
+			}
+		}
+	}
+
+	cmd := exec.CommandContext(ctx, bin, args...) //nolint:gosec // binario resuelto por Resolve y args validados por la lista blanca
+	cmd.Dir = ws.dir
+	cmd.Env = append(BuildEnv(req.Tool, r.opts.Environ(), extra, r.opts.ForbiddenRoots), ws.env...)
 	cmd.WaitDelay = r.opts.WaitDelay
 	configureProc(cmd)
 	maxOut := r.opts.MaxStdout
@@ -243,7 +248,7 @@ func (r *Real) exec(parent context.Context, req Request, extra []ConfigPair) (Re
 	stderr := &limitWriter{max: r.opts.MaxStderr, cancel: cancel}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 
-	err := cmd.Run()
+	err = cmd.Run()
 	res := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.buf.Bytes(), ExitCode: -1}
 	if cmd.ProcessState != nil {
 		res.ExitCode = cmd.ProcessState.ExitCode()
