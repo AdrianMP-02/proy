@@ -28,6 +28,14 @@ func TestScripts(t *testing.T) {
 				return err
 			}
 			env.Setenv("MINPATH", minPath)
+			// UTILS: utilidades básicas de unix para las herramientas FALSAS (sh, cat...),
+			// SIN npm, uv ni osv-scanner: un PATH sin osv-scanner es reproducible aunque
+			// el equipo lo tenga instalado.
+			utils, err := utilsDir(env)
+			if err != nil {
+				return err
+			}
+			env.Setenv("UTILS", utils)
 			env.Setenv("GIT_AUTHOR_NAME", "t")
 			env.Setenv("GIT_AUTHOR_EMAIL", "t@example.com")
 			env.Setenv("GIT_COMMITTER_NAME", "t")
@@ -81,4 +89,25 @@ func minimalPath(env *testscript.Env) (string, error) {
 	}
 	proyDir := filepath.SplitList(env.Getenv("PATH"))[0]
 	return proyDir + string(os.PathListSeparator) + dir, nil
+}
+
+// utilsDir crea $WORK/utils con enlaces a las utilidades que usan los scripts
+// de las herramientas falsas.
+func utilsDir(env *testscript.Env) (string, error) {
+	dir := filepath.Join(env.WorkDir, "utils")
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // test
+		return "", err
+	}
+	for _, name := range []string{"sh", "cat", "ls", "tr", "touch", "dirname", "grep", "sort", "find", "sleep", "head", "sed", "mkdir", "rm", "printf", "date", "env", "pwd", "basename"} {
+		for _, d := range filepath.SplitList(env.Getenv("PATH")) {
+			p := filepath.Join(d, name)
+			if fi, err := os.Stat(p); err == nil && !fi.IsDir() && filepath.IsAbs(p) {
+				if err := os.Symlink(p, filepath.Join(dir, name)); err != nil {
+					return "", err
+				}
+				break
+			}
+		}
+	}
+	return dir, nil
 }
