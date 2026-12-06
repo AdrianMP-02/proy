@@ -50,7 +50,7 @@ type LastCommit struct {
 
 // Remote es el remoto origin parseado y sin credenciales.
 type Remote struct {
-	Name  string `json:"name"`
+	Name  string `json:"name" sanitize:"identity"`
 	Host  string `json:"host"`
 	Owner string `json:"owner"`
 	Repo  string `json:"repo"`
@@ -80,8 +80,8 @@ type GitHub struct {
 
 // Repo es un repo en el informe status.
 type Repo struct {
-	Path       string      `json:"path"`
-	Name       string      `json:"name"`
+	Path       string      `json:"path" sanitize:"identity"`
+	Name       string      `json:"name" sanitize:"identity"`
 	Branch     *string     `json:"branch" jsonschema:"oneof_type=string;null"`
 	Head       string      `json:"head"`
 	Detached   bool        `json:"detached"`
@@ -105,8 +105,8 @@ type StatusReport struct {
 
 // DoctorRepo es el resumen de un repo en el informe doctor.
 type DoctorRepo struct {
-	Path   string      `json:"path"`
-	Name   string      `json:"name"`
+	Path   string      `json:"path" sanitize:"identity"`
+	Name   string      `json:"name" sanitize:"identity"`
 	Errors []RepoError `json:"errors"`
 }
 
