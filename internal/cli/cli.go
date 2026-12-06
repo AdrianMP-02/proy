@@ -208,7 +208,7 @@ func (a *App) loadConfig(cmd *cobra.Command, g *globalFlags) (*config.Config, er
 }
 
 // run es el cuerpo común de status y doctor: valida la configuración, el
-// entorno (git >= 2.31, binarios seguros) y el descubrimiento. doctor se apoya
+// entorno (git >= 2.44, binarios seguros) y el descubrimiento. doctor se apoya
 // en status (git y PRs abiertos) y comparte con él el cliente de gh.
 func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 	cfg, err := a.loadConfig(cmd, g)

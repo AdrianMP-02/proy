@@ -96,7 +96,7 @@ func TestEnvGitHasNoGHToken(t *testing.T) {
 	if e["GIT_CONFIG_COUNT"] != "17" || e["GIT_CONFIG_KEY_0"] != "core.fsmonitor" || e["GIT_CONFIG_VALUE_1"] != "/dev/null" {
 		t.Errorf("config endurecida ausente: %v", e)
 	}
-	if e["GIT_CONFIG_NOSYSTEM"] != "1" || e["GIT_OPTIONAL_LOCKS"] != "0" || e["GIT_TERMINAL_PROMPT"] != "0" {
+	if e["GIT_CONFIG_NOSYSTEM"] != "1" || e["GIT_OPTIONAL_LOCKS"] != "0" || e["GIT_TERMINAL_PROMPT"] != "0" || e["GIT_NO_LAZY_FETCH"] != "1" {
 		t.Errorf("entorno de git incompleto: %v", e)
 	}
 }
