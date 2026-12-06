@@ -37,23 +37,23 @@
     },
     {
       "check": "deps.outdated",
-      "status": "skipped",
-      "reason": "not available in this version"
+      "status": "ran",
+      "reason": "skipped in 1 case(s): untrusted repo: python outdated requires trusted_repos or --trust-repos"
     },
     {
       "check": "deps.vulnerable",
-      "status": "skipped",
-      "reason": "not available in this version"
+      "status": "ran",
+      "reason": "osv-scanner 2.7.1; skipped in 1 case(s): private or unknown visibility; enable with osv_allow_private"
     }
   ],
   "summary": {
-    "total": 4,
+    "total": 6,
     "by_severity": {
       "critical": 0,
-      "high": 0,
+      "high": 1,
       "medium": 2,
       "low": 2,
-      "info": 0
+      "info": 1
     }
   },
   "findings": [
@@ -100,6 +100,27 @@
       "fix_hint": "git branch -d -- 'feat/auth-0'"
     },
     {
+      "id": "aeb5c44a973f",
+      "check": "deps.vulnerable",
+      "severity": "high",
+      "repo": "~/code/web",
+      "subject": "lodash@4.17.15 GHSA-35jh-r3h4-6jhm",
+      "message": "lodash 4.17.15 is affected by GHSA-35jh-r3h4-6jhm",
+      "evidence": {
+        "advisory_ids": [
+          "GHSA-35jh-r3h4-6jhm"
+        ],
+        "ecosystem": "npm",
+        "fixed_in": [
+          "4.17.21"
+        ],
+        "manifest": "package-lock.json",
+        "package": "lodash",
+        "version": "4.17.15"
+      },
+      "fix_hint": null
+    },
+    {
       "id": "590aba83fcee",
       "check": "git.branch.orphan",
       "severity": "low",
@@ -109,6 +130,23 @@
       "evidence": {
         "merged_into_default": false,
         "reason": "no_upstream"
+      },
+      "fix_hint": null
+    },
+    {
+      "id": "b636fa9c3f24",
+      "check": "deps.outdated",
+      "severity": "info",
+      "repo": "~/code/web",
+      "subject": "vite",
+      "message": "vite 6.0.1 -\u003e 6.0.7 available",
+      "evidence": {
+        "current": "6.0.1",
+        "ecosystem": "npm",
+        "latest": "6.0.7",
+        "manifest": "package-lock.json",
+        "update_type": "patch",
+        "wanted": "6.0.7"
       },
       "fix_hint": null
     }
