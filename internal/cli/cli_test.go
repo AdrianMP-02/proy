@@ -190,8 +190,8 @@ func TestUsageErrors(t *testing.T) {
 }
 
 func TestOldGitExit2(t *testing.T) {
-	h := newHarness(t, "git version 2.30.2\n")
-	if code := h.run("status", "--root", h.cwd); code != cli.ExitUsage || !strings.Contains(h.stderr.String(), "2.31") {
+	h := newHarness(t, "git version 2.43.0\n")
+	if code := h.run("status", "--root", h.cwd); code != cli.ExitUsage || !strings.Contains(h.stderr.String(), "2.44") {
 		t.Fatalf("%d %q", code, h.stderr)
 	}
 }

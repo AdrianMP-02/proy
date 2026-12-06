@@ -5,7 +5,7 @@ por diseño.
 
 ## Requisitos
 
-- Go (la versión de `go.mod`) y git >= 2.31.
+- Go (la versión de `go.mod`) y git >= 2.44.
 - No hace falta instalar linters: `make` compila las herramientas fijadas en `devtools/go.mod`
   (`golangci-lint`, `gofumpt`, `govulncheck`) con `go tool`, sin tocar el sistema.
 

@@ -268,9 +268,10 @@ func TestCheckGitVersionWithFake(t *testing.T) {
 		exit    int
 		wantErr bool
 	}{
+		{"git version 2.43.9", 0, true},
 		{"git version 2.30.9", 0, true},
 		{"git version 1.9.0", 0, true},
-		{"git version 2.31.0", 0, false},
+		{"git version 2.44.0", 0, false},
 		{"git version 3.0.0", 0, false},
 		{"garbage", 0, true},
 		{"git version 2.40.0", 1, true},
