@@ -59,9 +59,12 @@ func TestFullReportsValidate(t *testing.T) {
 		Path: "~/code/api", Name: "api", Branch: str("main"), Head: str("a1b2c3d"), Upstream: str("origin/main"),
 		Ahead: num(1), Behind: num(0), LastCommit: &report.LastCommit{SHA: "a1b2c3d", CommittedAt: "2026-12-05T18:02:11Z"},
 		Remote: &report.Remote{Name: "origin", Host: "github.com", Owner: "o", Repo: "api"},
-		GitHub: report.GitHub{Status: "ok", PRs: []report.PR{{
+		GitHub: report.GitHub{Status: "ok", CurrentPR: num(2), PRs: []report.PR{{
+			Number: 2, Title: "t2", URL: "https://github.com/o/api/pull/2", State: "open", HeadRef: "b", BaseRef: "a", StackedOn: num(1),
+			Checks: "pending", UpdatedAt: "2026-12-05T09:00:00Z",
+		}, {
 			Number: 1, Title: "t", URL: "https://github.com/o/api/pull/1", State: "open", HeadRef: "a", BaseRef: "main",
-			Relation: "author", Checks: "none", UpdatedAt: "2026-12-05T09:00:00Z",
+			Checks: "none", UpdatedAt: "2026-12-05T09:00:00Z",
 		}}},
 		Errors: []report.RepoError{},
 	}, {

@@ -262,7 +262,7 @@ var (
 		"number": true, "title": true, "url": true, "state": true, "isDraft": true,
 		"headRefName": true, "baseRefName": true, "reviewDecision": true,
 		"statusCheckRollup": true, "updatedAt": true, "mergedAt": true,
-		"author": true, "reviewRequests": true,
+		"author": true, "reviewRequests": true, "isCrossRepository": true,
 	}
 	ghForbidden = map[string]bool{
 		"-X": true, "--method": true, "-f": true, "-F": true, "--field": true,
