@@ -1,0 +1,183 @@
+// Package report define el contrato JSON v1 de proy (fuente única de los
+// tipos), el saneado central de secretos y la salida humana segura.
+//
+// Este paquete no importa nada de internal/: es el contrato.
+package report
+
+// SchemaVersion es la versión del esquema JSON ("MAJOR.MINOR", ADR-0002 §1).
+const SchemaVersion = "1.0"
+
+// Valores de Kind.
+const (
+	KindStatus = "status"
+	KindDoctor = "doctor"
+)
+
+// Tool identifica al emisor del informe.
+type Tool struct {
+	Name    string `json:"name" jsonschema:"enum=proy"`
+	Version string `json:"version"`
+}
+
+// Envelope es el sobre común de status y doctor (ADR-0002 §2).
+type Envelope struct {
+	SchemaVersion string `json:"schema_version" jsonschema:"pattern=^[0-9]+\\.[0-9]+$"`
+	Kind          string `json:"kind" jsonschema:"enum=status,enum=doctor"`
+	GeneratedAt   string `json:"generated_at" jsonschema:"format=date-time"`
+	Tool          Tool   `json:"tool"`
+	Offline       bool   `json:"offline"`
+}
+
+// RepoError es un error parcial de un repo.
+type RepoError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// Dirty cuenta los cambios del árbol de trabajo.
+type Dirty struct {
+	Staged     int `json:"staged"`
+	Unstaged   int `json:"unstaged"`
+	Untracked  int `json:"untracked"`
+	Conflicted int `json:"conflicted"`
+}
+
+// LastCommit es el último commit (sin autor ni email).
+type LastCommit struct {
+	SHA         string `json:"sha"`
+	CommittedAt string `json:"committed_at" jsonschema:"format=date-time"`
+}
+
+// Remote es el remoto origin parseado y sin credenciales.
+type Remote struct {
+	Name  string `json:"name"`
+	Host  string `json:"host"`
+	Owner string `json:"owner"`
+	Repo  string `json:"repo"`
+}
+
+// PR es un pull request de GitHub.
+type PR struct {
+	Number         int     `json:"number"`
+	Title          string  `json:"title"`
+	URL            string  `json:"url"`
+	State          string  `json:"state" jsonschema:"enum=open,enum=merged,enum=closed"`
+	IsDraft        bool    `json:"is_draft"`
+	HeadRef        string  `json:"head_ref"`
+	BaseRef        string  `json:"base_ref"`
+	StackedOn      *int    `json:"stacked_on" jsonschema:"oneof_type=integer;null"`
+	Relation       string  `json:"relation" jsonschema:"enum=author,enum=review_requested"`
+	ReviewDecision *string `json:"review_decision" jsonschema:"oneof_type=string;null"`
+	Checks         string  `json:"checks" jsonschema:"enum=passing,enum=failing,enum=pending,enum=none"`
+	UpdatedAt      string  `json:"updated_at" jsonschema:"format=date-time"`
+}
+
+// GitHub agrupa el estado de GitHub de un repo.
+type GitHub struct {
+	Status string `json:"status" jsonschema:"enum=ok,enum=not_github,enum=gh_missing,enum=gh_unauthenticated,enum=offline,enum=error"`
+	PRs    []PR   `json:"prs"`
+}
+
+// Repo es un repo en el informe status.
+type Repo struct {
+	Path       string      `json:"path"`
+	Name       string      `json:"name"`
+	Branch     *string     `json:"branch" jsonschema:"oneof_type=string;null"`
+	Head       string      `json:"head"`
+	Detached   bool        `json:"detached"`
+	Upstream   *string     `json:"upstream" jsonschema:"oneof_type=string;null"`
+	Ahead      *int        `json:"ahead" jsonschema:"oneof_type=integer;null"`
+	Behind     *int        `json:"behind" jsonschema:"oneof_type=integer;null"`
+	Dirty      Dirty       `json:"dirty"`
+	Clean      bool        `json:"clean"`
+	StashCount int         `json:"stash_count"`
+	LastCommit LastCommit  `json:"last_commit"`
+	Remote     *Remote     `json:"remote"`
+	GitHub     GitHub      `json:"github"`
+	Errors     []RepoError `json:"errors"`
+}
+
+// StatusReport es la salida de `proy status --json`.
+type StatusReport struct {
+	Envelope
+	Repos []Repo `json:"repos"`
+}
+
+// DoctorRepo es el resumen de un repo en el informe doctor.
+type DoctorRepo struct {
+	Path   string      `json:"path"`
+	Name   string      `json:"name"`
+	Errors []RepoError `json:"errors"`
+}
+
+// CheckRun registra qué checks se ejecutaron, se omitieron o fallaron.
+type CheckRun struct {
+	Check  string  `json:"check"`
+	Status string  `json:"status" jsonschema:"enum=ran,enum=skipped,enum=error"`
+	Reason *string `json:"reason" jsonschema:"oneof_type=string;null"`
+}
+
+// BySeverity cuenta findings por severidad.
+type BySeverity struct {
+	Critical int `json:"critical"`
+	High     int `json:"high"`
+	Medium   int `json:"medium"`
+	Low      int `json:"low"`
+	Info     int `json:"info"`
+}
+
+// Summary resume los findings.
+type Summary struct {
+	Total      int        `json:"total"`
+	BySeverity BySeverity `json:"by_severity"`
+}
+
+// Finding es un hallazgo del doctor.
+type Finding struct {
+	ID       string         `json:"id" jsonschema:"pattern=^[0-9a-f]{12}$"`
+	Check    string         `json:"check"`
+	Severity string         `json:"severity" jsonschema:"enum=critical,enum=high,enum=medium,enum=low,enum=info"`
+	Repo     *string        `json:"repo" jsonschema:"oneof_type=string;null"`
+	Subject  string         `json:"subject"`
+	Message  string         `json:"message"`
+	Evidence map[string]any `json:"evidence"`
+	FixHint  *string        `json:"fix_hint" jsonschema:"oneof_type=string;null"`
+}
+
+// DoctorReport es la salida de `proy doctor --json`.
+type DoctorReport struct {
+	Envelope
+	Repos     []DoctorRepo `json:"repos"`
+	ChecksRun []CheckRun   `json:"checks_run"`
+	Summary   Summary      `json:"summary"`
+	Findings  []Finding    `json:"findings"`
+}
+
+func newEnvelope(kind, version, generatedAt string, offline bool) Envelope {
+	return Envelope{
+		SchemaVersion: SchemaVersion,
+		Kind:          kind,
+		GeneratedAt:   generatedAt,
+		Tool:          Tool{Name: "proy", Version: version},
+		Offline:       offline,
+	}
+}
+
+// NewStatus devuelve un informe status vacío y válido. generatedAt debe estar
+// ya formateado en RFC 3339 UTC (el reloj es inyectable por el llamador).
+func NewStatus(version, generatedAt string, offline bool) StatusReport {
+	return StatusReport{
+		Envelope: newEnvelope(KindStatus, version, generatedAt, offline),
+		Repos:    []Repo{},
+	}
+}
+
+// NewDoctor devuelve un informe doctor vacío y válido.
+func NewDoctor(version, generatedAt string, offline bool) DoctorReport {
+	return DoctorReport{
+		Envelope:  newEnvelope(KindDoctor, version, generatedAt, offline),
+		Repos:     []DoctorRepo{},
+		ChecksRun: []CheckRun{},
+		Findings:  []Finding{},
+	}
+}
