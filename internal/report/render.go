@@ -33,6 +33,72 @@ func branchCell(p Repo) string {
 	return "-"
 }
 
+// StackInfo devuelve la longitud de la cadena de pila más larga (un PR suelto
+// cuenta 1) y si hay algún ciclo. Sigue stacked_on con un conjunto de visitados
+// y un tope de len(prs) pasos: un ciclo (A sobre B y B sobre A) o un dato
+// incoherente no pueden colgarlo.
+func StackInfo(prs []PR) (longest int, cycle bool) {
+	byNumber := make(map[int]*PR, len(prs))
+	for i := range prs {
+		byNumber[prs[i].Number] = &prs[i]
+	}
+	for i := range prs {
+		seen := map[int]bool{}
+		n := 0
+		for p := &prs[i]; p != nil && n <= len(prs); {
+			if seen[p.Number] {
+				cycle = true
+				break
+			}
+			seen[p.Number] = true
+			n++
+			if p.StackedOn == nil {
+				break
+			}
+			p = byNumber[*p.StackedOn]
+		}
+		longest = max(longest, n)
+	}
+	return longest, cycle
+}
+
+// prsCell: número de PRs abiertos con marca de pila ("3 stack:3", "2 cycle"),
+// o la causa si no hay datos de PRs.
+func prsCell(p Repo) string {
+	switch p.GitHub.Status {
+	case "ok":
+		n := len(p.GitHub.PRs)
+		longest, cycle := StackInfo(p.GitHub.PRs)
+		switch {
+		case cycle:
+			return fmt.Sprintf("%d cycle", n)
+		case longest >= 2:
+			return fmt.Sprintf("%d stack:%d", n, longest)
+		}
+		return fmt.Sprint(n)
+	case "offline", "rate_limited", "error":
+		return p.GitHub.Status
+	case "gh_missing":
+		return "no-gh"
+	case "gh_unauthenticated":
+		return "no-auth"
+	}
+	return "-" // not_github, not_checked y valores desconocidos: sin datos
+}
+
+// baseCell: rama base del PR de la rama actual (y su número), o "-".
+func baseCell(p Repo) string {
+	if p.GitHub.CurrentPR == nil {
+		return "-"
+	}
+	for _, pr := range p.GitHub.PRs {
+		if pr.Number == *p.GitHub.CurrentPR {
+			return fmt.Sprintf("#%d>%s", pr.Number, TerminalSafe(pr.BaseRef))
+		}
+	}
+	return "-"
+}
+
 func dirtyCell(p Repo) string {
 	if len(p.Errors) > 0 {
 		return "-"
@@ -61,10 +127,11 @@ func RenderStatus(w io.Writer, r StatusReport) error {
 		return err
 	}
 	t := tw(w)
-	fmt.Fprintln(t, "REPO\tBRANCH\tUPSTREAM\tAHEAD\tBEHIND\tDIRTY\tSTASH\tNOTES")
+	fmt.Fprintln(t, "REPO\tBRANCH\tUPSTREAM\tAHEAD\tBEHIND\tDIRTY\tSTASH\tPRS\tBASE\tNOTES")
 	for _, p := range r.Repos {
-		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", TerminalSafe(p.Path), branchCell(p),
-			orDash(p.Upstream), countOrDash(p.Ahead), countOrDash(p.Behind), dirtyCell(p), p.StashCount, notesCell(p))
+		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n", TerminalSafe(p.Path), branchCell(p),
+			orDash(p.Upstream), countOrDash(p.Ahead), countOrDash(p.Behind), dirtyCell(p), p.StashCount,
+			prsCell(p), baseCell(p), notesCell(p))
 	}
 	return t.Flush()
 }

@@ -58,26 +58,35 @@ type Remote struct {
 
 // PR es un pull request de GitHub.
 type PR struct {
-	Number         int     `json:"number"`
-	Title          string  `json:"title"`
-	URL            string  `json:"url"`
-	State          string  `json:"state" jsonschema:"enum=open,enum=merged,enum=closed"`
-	IsDraft        bool    `json:"is_draft"`
-	HeadRef        string  `json:"head_ref"`
-	BaseRef        string  `json:"base_ref"`
-	StackedOn      *int    `json:"stacked_on" jsonschema:"oneof_type=integer;null"`
-	Relation       string  `json:"relation" jsonschema:"enum=author,enum=review_requested"`
+	Number    int    `json:"number"`
+	Title     string `json:"title"`
+	URL       string `json:"url"`
+	State     string `json:"state" jsonschema:"enum=open,enum=merged,enum=closed"`
+	IsDraft   bool   `json:"is_draft"`
+	HeadRef   string `json:"head_ref"`
+	BaseRef   string `json:"base_ref"`
+	StackedOn *int   `json:"stacked_on" jsonschema:"oneof_type=integer;null"`
+	// Relation es null en la fase 1: distinguir autor y revisor pedido exige el
+	// login del usuario de gh, que `status` no consulta (ADR-0003 T21).
+	Relation       *string `json:"relation" jsonschema:"oneof_type=string;null"`
 	ReviewDecision *string `json:"review_decision" jsonschema:"oneof_type=string;null"`
 	Checks         string  `json:"checks" jsonschema:"enum=passing,enum=failing,enum=pending,enum=none"`
 	UpdatedAt      string  `json:"updated_at" jsonschema:"format=date-time"`
+
+	// CrossRepo (PR desde un fork) no se serializa: solo evita que un PR de un
+	// fork cuente como base de una pila o como PR de la rama actual.
+	CrossRepo bool `json:"-"`
 }
 
 // GitHub agrupa el estado de GitHub de un repo.
 type GitHub struct {
 	// Status es un conjunto ABIERTO (ADR-0002 §1): los consumidores deben
 	// tolerar valores desconocidos.
-	Status string `json:"status" jsonschema:"example=ok,example=not_github,example=gh_missing,example=gh_unauthenticated,example=offline,example=error,example=not_checked" jsonschema_description:"Open set: consumers must tolerate unknown values. Known: ok, not_github, gh_missing, gh_unauthenticated, offline, error, not_checked (PRs not queried yet)."`
+	Status string `json:"status" jsonschema:"example=ok,example=not_github,example=gh_missing,example=gh_unauthenticated,example=offline,example=rate_limited,example=error,example=not_checked" jsonschema_description:"Open set: consumers must tolerate unknown values and treat them as no PR data. Known: ok, not_github (no remote, other host or not a GitHub slug), gh_missing, gh_unauthenticated, offline (--offline, or GitHub unreachable), rate_limited, error, not_checked (github.enabled = false)."`
 	PRs    []PR   `json:"prs"`
+	// CurrentPR es el número del PR abierto (del mismo repo) cuya rama de
+	// cabeza es la rama actual, o null.
+	CurrentPR *int `json:"current_pr" jsonschema:"oneof_type=integer;null"`
 }
 
 // Repo es un repo en el informe status.

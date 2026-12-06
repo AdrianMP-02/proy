@@ -83,9 +83,11 @@ type Config struct {
 	GitHub        GitHub `toml:"github"`
 	Deps          Deps   `toml:"deps"`
 	Doctor        Doctor `toml:"doctor"`
+	// Offline (`offline = true` en el fichero, PROY_OFFLINE, --offline): no se
+	// invoca gh ni nada que use la red. Es una clave de primer nivel.
+	Offline bool `toml:"offline"`
 
 	// Valores de ejecución (no vienen del fichero).
-	Offline     bool   `toml:"-"`
 	TrustRepos  bool   `toml:"-"`
 	DefaultRoot bool   `toml:"-"` // se usó el directorio actual por falta de configuración
 	Path        string `toml:"-"` // fichero cargado ("" si no hubo)
