@@ -1,0 +1,78 @@
+# proy status con git real: tabla humana, JSON conforme al esquema, remoto
+# saneado, códigos 0/3/4 y repos inseguros informados.
+env NO_COLOR=1
+
+exec git init -q -b main repos/clean
+exec git -C repos/clean commit -q --allow-empty -m init
+exec git -C repos/clean remote add origin https://user:SECRETPASS@github.com/owner/clean.git
+
+exec git init -q -b main repos/dirty
+cp a.txt repos/dirty/a.txt
+exec git -C repos/dirty add a.txt
+exec git -C repos/dirty commit -q -m first
+cp b.txt repos/dirty/b.txt
+exec git -C repos/dirty add b.txt
+cp c.txt repos/dirty/a.txt
+cp c.txt repos/dirty/untracked.txt
+exec git -C repos/dirty stash push -q -- a.txt
+cp c.txt repos/dirty/a.txt
+exec git -C repos/dirty remote add origin git@gitlab.example.com:grp/sub/dirty.git
+
+# Repo recién iniciado, sin commits ni remoto.
+exec git init -q -b main repos/unborn
+
+# --- Todo bien: código 0 ---
+exec sh -c 'proy status --root $WORK/repos >out.txt 2>err.txt; echo code=$?'
+stdout 'code=0'
+exec cat out.txt
+stdout 'REPO +BRANCH +UPSTREAM +AHEAD +BEHIND +DIRTY +STASH +NOTES'
+stdout 'clean +main'
+stdout 'dirty +main .* \+1 ~1 \?1 !0 +1'
+! stdout 'SECRETPASS'
+! stdout '\x1b'
+exec cat err.txt
+! stdout .
+
+exec proy status --json --root $WORK/repos
+jsonschema status stdout
+stdout '"host": "github.com"'
+stdout '"owner": "owner"'
+stdout '"host": "gitlab.example.com"'
+stdout '"owner": "grp/sub"'
+stdout '"status": "not_checked"'
+stdout '"stash_count": 1'
+stdout '"last_commit": null'
+! stdout 'SECRETPASS'
+! stdout 'user:'
+! stderr .
+
+# Sin NO_COLOR tampoco hay escapes (la fase 1 no emite colores).
+env NO_COLOR=
+exec proy status --root $WORK/repos
+! stdout '\x1b'
+
+# --- Un repo inseguro entre buenos: código 3 y aviso ---
+mkdir repos/bad
+cp badgit repos/bad/.git
+exec sh -c 'proy status --json --root $WORK/repos >out.json 2>err.txt; echo code=$?'
+stdout 'code=3'
+exec cat err.txt
+stdout 'unsafe_gitdir'
+exec cat out.json
+stdout '"code": "unsafe_gitdir"'
+jsonschema status out.json
+
+# --- Ningún repo procesado: código 4 ---
+exec sh -c 'proy status --json --repo $WORK/repos/bad >out.json 2>err.txt; echo code=$?'
+stdout 'code=4'
+exec cat err.txt
+stdout 'unsafe_gitdir'
+
+-- a.txt --
+uno
+-- b.txt --
+dos
+-- c.txt --
+tres
+-- badgit --
+gitdir: /definitely/not/inside/the/repo
