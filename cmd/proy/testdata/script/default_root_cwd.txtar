@@ -1,0 +1,8 @@
+# Sin configuración ni --root se escanea el directorio actual con profundidad 3.
+cd repos
+exec git init -q -b main x
+exec proy status --json
+stderr 'scanning the current directory \(depth 3\)'
+jsonschema status stdout
+
+-- repos/.keep --

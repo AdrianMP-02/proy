@@ -1,0 +1,14 @@
+# T09: un git que vive dentro de una raíz escaneada nunca se usa: se salta y se
+# resuelve el siguiente del PATH (BAJO-1). El git falso toca $WORK/pwned si corre.
+chmod 755 repos/bin/git
+env PATH=$WORK/repos/bin:$PATH
+exec sh -c 'proy status --json --root $WORK/repos >out.txt 2>err.txt; echo code=$?'
+stdout 'code=0'
+! exists $WORK/pwned
+exec cat out.txt
+stdout '"kind": "status"'
+
+-- repos/bin/git --
+#!/bin/sh
+touch $WORK/pwned
+echo "git version 2.99.0"

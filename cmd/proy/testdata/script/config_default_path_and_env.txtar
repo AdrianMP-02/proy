@@ -1,0 +1,31 @@
+# El fichero por defecto en $XDG_CONFIG_HOME/proy/config.toml se carga...
+exec sh -c 'proy status --json 2>err.txt; echo code=$?'
+stdout 'code=2'
+exec cat err.txt
+stdout 'unknown key "wat"'
+
+# ...y PROY_CONFIG tiene prioridad sobre él.
+env PROY_CONFIG=$WORK/ok.toml
+exec proy status --json
+stdout '"kind": "status"'
+env PROY_CONFIG=
+
+# PROY_OFFLINE (env) y --offline=false (flag, mayor prioridad).
+env PROY_OFFLINE=1
+env PROY_CONFIG=$WORK/ok.toml
+exec proy status --json
+stdout '"offline": true'
+exec proy status --json --offline=false
+stdout '"offline": false'
+
+-- xdg/proy/config.toml --
+wat = 1
+-- ok.toml --
+config_version = 1
+[scan]
+roots = ["repos"]
+[deps]
+trusted_repos = []
+osv = "auto"
+osv_allow_private = []
+-- repos/.keep --
