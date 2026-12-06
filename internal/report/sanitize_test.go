@@ -156,7 +156,7 @@ func marshal(v any) (string, error) {
 }
 
 func TestTerminalSafeInvisibles(t *testing.T) {
-	in := "a b c​d‍e⁠f⁤g⁪h⁯i﻿j\U000E0041k"
+	in := "a\u2028b\u2029c\u200bd\u200de\u2060f\u2064g\u206ah\u206fi\ufeffj\U000E0041k"
 	if got := report.TerminalSafe(in); got != "abcdefghijk" {
 		t.Errorf("TerminalSafe = %q", got)
 	}
