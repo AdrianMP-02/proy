@@ -127,12 +127,12 @@ func (a *App) Execute(args []string) int {
 	var ee *exitError
 	if errors.As(err, &ee) {
 		if ee.msg != "" {
-			fmt.Fprintln(a.Stderr, report.Sanitize("proy: "+ee.msg))
+			fmt.Fprintln(a.Stderr, safeLine("proy: "+ee.msg))
 		}
 		return ee.code
 	}
 	// Errores de cobra (flags desconocidos, subcomando inexistente...): uso.
-	fmt.Fprintln(a.Stderr, report.Sanitize("proy: "+err.Error()))
+	fmt.Fprintln(a.Stderr, safeLine("proy: "+err.Error()))
 	return ExitUsage
 }
 
@@ -172,9 +172,14 @@ func (a *App) newRootCmd() *cobra.Command {
 	return root
 }
 
-// warn escribe un aviso a stderr, siempre saneado (T14).
+// safeLine sanea (T14) y luego neutraliza secuencias de escape y saltos de
+// línea (T16): nada de lo que proy imprime en stderr puede inyectar controles
+// de terminal (rutas y mensajes llevan texto de terceros).
+func safeLine(s string) string { return report.TerminalSafe(report.Sanitize(s)) }
+
+// warn escribe un aviso a stderr, siempre saneado y seguro para terminal.
 func (a *App) warn(format string, args ...any) {
-	fmt.Fprintln(a.Stderr, report.Sanitize("proy: "+fmt.Sprintf(format, args...)))
+	fmt.Fprintln(a.Stderr, safeLine("proy: "+fmt.Sprintf(format, args...)))
 }
 
 func (a *App) loadConfig(cmd *cobra.Command, g *globalFlags) (*config.Config, error) {

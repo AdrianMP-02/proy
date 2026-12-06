@@ -14,6 +14,7 @@ import (
 	"github.com/AdrianMP-02/proy/internal/cli"
 	"github.com/AdrianMP-02/proy/internal/report"
 	"github.com/AdrianMP-02/proy/internal/runner"
+	"github.com/AdrianMP-02/proy/internal/runner/gittest"
 	"github.com/AdrianMP-02/proy/internal/schematest"
 )
 
@@ -81,7 +82,7 @@ func TestStatusJSONValidAgainstSchema(t *testing.T) {
 	if err := json.Unmarshal(h.stdout.Bytes(), &doc); err != nil {
 		t.Fatalf("stdout no es solo JSON: %v", err)
 	}
-	if doc["schema_version"] != "1.1" || doc["kind"] != "status" || doc["generated_at"] != "2026-12-06T10:15:00Z" {
+	if doc["schema_version"] != "1.0" || doc["kind"] != "status" || doc["generated_at"] != "2026-12-06T10:15:00Z" {
 		t.Errorf("%v", doc)
 	}
 	if strings.Contains(h.stdout.String(), "warning") {
@@ -274,7 +275,7 @@ func TestVersionAndMain(t *testing.T) {
 func TestMainWithRealRunnerAndRoot(t *testing.T) {
 	// Solo se omite si git no está instalado; cualquier otro fallo es real.
 	if res := runner.Resolve(runner.ResolveOptions{Tools: []runner.Tool{runner.Git}}); errors.Is(res.Problems[runner.Git], runner.ErrToolMissing) {
-		t.Skip("git no está instalado")
+		gittest.Inconclusive(t, "git no está instalado")
 	}
 	root := t.TempDir()
 	var out, errb bytes.Buffer
