@@ -65,11 +65,15 @@ func IsErrorCode(code string) bool { return strings.HasPrefix(code, "gh_") }
 const (
 	// PRLimit es el --limit de `gh pr list`. Si hay más PRs abiertos, la lista
 	// (y la detección de pilas) queda incompleta; se avisa con un error (CodeTruncated).
-	PRLimit     = 200
+	PRLimit = 200
+	// MergedLimit es el --limit de la consulta de PRs fusionados (doctor).
+	MergedLimit = 1000
 	maxTitleLen = 256
 	maxRefLen   = 255
 	maxRollup   = 1000
 	fields      = "number,title,url,state,isDraft,headRefName,baseRefName,isCrossRepository,reviewDecision,statusCheckRollup,updatedAt"
+	// mergedFields: lo justo para doctor (sin checks ni revisión).
+	mergedFields = "number,title,url,state,isDraft,headRefName,baseRefName,isCrossRepository,updatedAt,mergedAt,headRefOid"
 )
 
 // Slugs de GitHub: el propietario son alfanuméricos y guiones (sin empezar por
@@ -93,8 +97,9 @@ type Client struct {
 	host      string
 	longLived []string
 
-	mu    sync.Mutex
-	cache map[string]*entry
+	mu     sync.Mutex
+	cache  map[string]*entry
+	scopes scopesCache
 }
 
 type entry struct {
@@ -119,6 +124,22 @@ func (c *Client) Calls() int {
 // host no es el configurado o su slug no es válido para GitHub, devuelve
 // not_github SIN invocar gh (T22).
 func (c *Client) PullRequests(ctx context.Context, rm *report.Remote) Result {
+	return c.fetch(ctx, rm, stateOpen)
+}
+
+// MergedPullRequests devuelve los PRs fusionados del repo remoto rm (los más
+// recientes, hasta MergedLimit), con HeadOID y MergedAt. Mismas reglas y caché
+// que PullRequests. Si la lista llega al límite, Err es gh_truncated.
+func (c *Client) MergedPullRequests(ctx context.Context, rm *report.Remote) Result {
+	return c.fetch(ctx, rm, stateMerged)
+}
+
+const (
+	stateOpen   = "open"
+	stateMerged = "merged"
+)
+
+func (c *Client) fetch(ctx context.Context, rm *report.Remote, state string) Result {
 	if rm == nil || !strings.EqualFold(rm.Host, c.host) {
 		return Result{Status: StatusNotGitHub, PRs: []report.PR{}}
 	}
@@ -126,11 +147,11 @@ func (c *Client) PullRequests(ctx context.Context, rm *report.Remote) Result {
 		return Result{Status: StatusNotGitHub, PRs: []report.PR{}}
 	}
 	target := c.host + "/" + rm.Owner + "/" + rm.Repo
-	req := runner.Request{Tool: runner.GH, Args: listArgs(target)}
+	req := runner.Request{Tool: runner.GH, Args: listArgs(target, state)}
 	if runner.Validate(req) != nil { // el host configurado no es válido para la lista blanca
 		return Result{Status: StatusNotGitHub, PRs: []report.PR{}}
 	}
-	key := strings.ToLower(target)
+	key := state + " " + strings.ToLower(target)
 	c.mu.Lock()
 	e, ok := c.cache[key]
 	if !ok {
@@ -138,12 +159,15 @@ func (c *Client) PullRequests(ctx context.Context, rm *report.Remote) Result {
 		c.cache[key] = e
 	}
 	c.mu.Unlock()
-	e.once.Do(func() { e.res = c.query(ctx, req, target) })
+	e.once.Do(func() { e.res = c.query(ctx, req, target, state) })
 	return clone(e.res)
 }
 
-func listArgs(target string) []string {
-	return []string{"pr", "list", "-R", target, "--state", "open", "--json", fields, "--limit", fmt.Sprint(PRLimit)}
+func listArgs(target, state string) []string {
+	if state == stateMerged {
+		return []string{"pr", "list", "-R", target, "--state", state, "--json", mergedFields, "--limit", fmt.Sprint(MergedLimit)}
+	}
+	return []string{"pr", "list", "-R", target, "--state", state, "--json", fields, "--limit", fmt.Sprint(PRLimit)}
 }
 
 func clone(r Result) Result {
@@ -174,7 +198,7 @@ func fail(status, code, msg string) Result {
 	return Result{Status: status, PRs: []report.PR{}, Err: &report.RepoError{Code: code, Message: msg}}
 }
 
-func (c *Client) query(ctx context.Context, req runner.Request, target string) Result {
+func (c *Client) query(ctx context.Context, req runner.Request, target, state string) Result {
 	res, err := c.rn.Run(ctx, req)
 	switch {
 	case errors.Is(err, runner.ErrToolMissing):
@@ -189,22 +213,30 @@ func (c *Client) query(ctx context.Context, req runner.Request, target string) R
 	if res.ExitCode != 0 {
 		return classifyFailure(res)
 	}
-	prs, skipped, err := parse(res.Stdout, target)
+	limit := PRLimit
+	if state == stateMerged {
+		limit = MergedLimit
+	}
+	prs, skipped, err := parse(res.Stdout, target, state, limit)
 	if err != nil {
 		return fail(StatusError, CodeMalformed, "gh returned an unexpected response")
 	}
 	slices.SortFunc(prs, func(a, b report.PR) int { return a.Number - b.Number }) // ADR-0002 §1: prs por number
-	Stack(prs, c.longLived)
+	if state == stateMerged {
+		sanitizeRefs(prs)
+	} else {
+		Stack(prs, c.longLived)
+	}
 	if skipped > 0 { // parcial: el resto de PRs es válido
 		return Result{Status: StatusOK, PRs: prs, Err: &report.RepoError{
 			Code:    CodeMalformed,
 			Message: fmt.Sprintf("%d malformed PR(s) in the gh response were omitted", skipped),
 		}}
 	}
-	if len(prs) == PRLimit {
+	if len(prs) == limit {
 		return Result{Status: StatusOK, PRs: prs, Err: &report.RepoError{
 			Code:    CodeTruncated,
-			Message: fmt.Sprintf("reached the limit of %d open PRs; the list and the stacks may be incomplete", PRLimit),
+			Message: fmt.Sprintf("reached the limit of %d %s PRs; the list and the stacks may be incomplete", limit, state),
 		}}
 	}
 	return Result{Status: StatusOK, PRs: prs}
@@ -243,6 +275,8 @@ type rawPR struct {
 	ReviewDecision    string     `json:"reviewDecision"`
 	StatusCheckRollup []rawCheck `json:"statusCheckRollup"`
 	UpdatedAt         string     `json:"updatedAt"`
+	MergedAt          string     `json:"mergedAt"`
+	HeadRefOid        string     `json:"headRefOid"`
 }
 
 type rawCheck struct {
@@ -251,13 +285,15 @@ type rawCheck struct {
 	State      string `json:"state"`
 }
 
+var oidRe = regexp.MustCompile(`^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$`)
+
 var errMalformed = errors.New("malformed gh response")
 
 // parse decodifica y valida la respuesta. Un JSON roto, con datos tras el
 // array o con más de PRLimit elementos es errMalformed (se descarta todo). Un
 // PR individual incoherente (campos vacíos o null, estado inesperado, fecha
 // inválida, número repetido, demasiados checks) se omite y se cuenta en skipped.
-func parse(out []byte, target string) (prs []report.PR, skipped int, err error) {
+func parse(out []byte, target, query string, limit int) (prs []report.PR, skipped int, err error) {
 	dec := json.NewDecoder(bytes.NewReader(out))
 	var items []json.RawMessage
 	if err := dec.Decode(&items); err != nil {
@@ -266,7 +302,7 @@ func parse(out []byte, target string) (prs []report.PR, skipped int, err error) 
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) { // nada tras el array
 		return nil, 0, errMalformed
 	}
-	if len(items) > PRLimit {
+	if len(items) > limit {
 		return nil, 0, errMalformed
 	}
 	// Las ramas se comparan en bruto (antes de sanear) para no crear
@@ -285,6 +321,15 @@ func parse(out []byte, target string) (prs []report.PR, skipped int, err error) 
 			skipped++
 			continue
 		}
+		var mergedAt string
+		if query == stateMerged {
+			mt, merr := time.Parse(time.RFC3339, r.MergedAt)
+			if r.State != "MERGED" || merr != nil || !oidRe.MatchString(r.HeadRefOid) {
+				skipped++
+				continue
+			}
+			mergedAt = mt.UTC().Format(time.RFC3339)
+		}
 		seen[r.Number] = true
 		prs = append(prs, report.PR{
 			Number:         r.Number,
@@ -298,6 +343,8 @@ func parse(out []byte, target string) (prs []report.PR, skipped int, err error) 
 			ReviewDecision: reviewDecision(r.ReviewDecision),
 			Checks:         checks(r.StatusCheckRollup),
 			UpdatedAt:      ts.UTC().Format(time.RFC3339),
+			MergedAt:       mergedAt,
+			HeadOID:        strings.ToLower(r.HeadRefOid),
 		})
 	}
 	return prs, skipped, nil
@@ -401,6 +448,10 @@ func IsLongLived(branch string, longLived []string) bool {
 	}
 	return false
 }
+
+// CleanRef aplica a un nombre de rama local el mismo saneado que reciben las
+// ramas de los PRs, para poder compararlas.
+func CleanRef(s string) string { return clean(s, maxRefLen) }
 
 // CurrentPR devuelve el número del PR abierto del mismo repo cuya rama de
 // cabeza es branch (menor número si hay varios), o nil.
