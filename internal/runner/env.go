@@ -1,0 +1,97 @@
+package runner
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+)
+
+// ConfigPair es una pareja clave/valor de config de git inyectada por entorno.
+type ConfigPair struct{ Key, Value string }
+
+// hardenedGitConfig es la config de ADR-0003 T02.1. Prevalece sobre cualquier
+// fichero de config del repo (GIT_CONFIG_COUNT es ámbito «command»).
+func hardenedGitConfig() []ConfigPair {
+	return []ConfigPair{
+		{"core.fsmonitor", "false"},
+		{"core.hooksPath", "/dev/null"},
+		{"core.pager", "cat"},
+		{"core.sshCommand", "false"},
+		{"protocol.ext.allow", "never"},
+		{"diff.external", ""},
+		{"status.submoduleSummary", "false"},
+	}
+}
+
+// Variables heredadas por lista blanca (T04).
+var (
+	baseEnv = []string{
+		"HOME", "LANG", "LC_ALL", "TMPDIR",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+		"NO_COLOR", "SSL_CERT_FILE", "SSL_CERT_DIR",
+	}
+	ghEnv = []string{
+		"GH_TOKEN", "GH_HOST", "GH_ENTERPRISE_TOKEN", "GH_CONFIG_DIR",
+		"XDG_CONFIG_HOME", "DBUS_SESSION_BUS_ADDRESS",
+	}
+)
+
+// CleanPath elimina de un PATH las entradas vacías, "." y relativas (T09).
+func CleanPath(path string) string {
+	var keep []string
+	for _, e := range filepath.SplitList(path) {
+		if e == "" || e == "." || !filepath.IsAbs(e) {
+			continue
+		}
+		keep = append(keep, e)
+	}
+	if len(keep) == 0 {
+		return "/usr/bin:/bin"
+	}
+	return strings.Join(keep, string(filepath.ListSeparator))
+}
+
+func lookupEnv(environ []string, key string) (string, bool) {
+	prefix := key + "="
+	for i := len(environ) - 1; i >= 0; i-- {
+		if strings.HasPrefix(environ[i], prefix) {
+			return environ[i][len(prefix):], true
+		}
+	}
+	return "", false
+}
+
+// BuildEnv es el ÚNICO constructor del entorno de los hijos (STRIDE H5): lo
+// usan todas las ejecuciones, incluida la comprobación de versión de git y la
+// enumeración de drivers filter.*. No hereda nada que no esté en la lista
+// blanca. extraGit son claves de config de git adicionales (drivers filter.*).
+func BuildEnv(tool Tool, environ []string, extraGit []ConfigPair) []string {
+	var env []string
+	path, _ := lookupEnv(environ, "PATH")
+	env = append(env, "PATH="+CleanPath(path))
+	copyVars := func(names []string) {
+		for _, n := range names {
+			if v, ok := lookupEnv(environ, n); ok {
+				env = append(env, n+"="+v)
+			}
+		}
+	}
+	copyVars(baseEnv)
+
+	switch tool {
+	case Git, GH:
+		pairs := append(hardenedGitConfig(), extraGit...)
+		env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(pairs)))
+		for i, p := range pairs {
+			env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, p.Key), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, p.Value))
+		}
+		env = append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+		if tool == GH {
+			copyVars(ghEnv)
+			env = append(env, "GH_PROMPT_DISABLED=1", "GH_PAGER=cat", "GH_NO_UPDATE_NOTIFIER=1")
+		}
+	case NPM:
+		env = append(env, "NPM_CONFIG_USERCONFIG=/dev/null", "NPM_CONFIG_GLOBALCONFIG=/dev/null")
+	}
+	return env
+}
