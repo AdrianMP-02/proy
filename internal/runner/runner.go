@@ -19,7 +19,9 @@ const (
 	DefaultTimeout   = 60 * time.Second
 	DefaultWaitDelay = 5 * time.Second
 	MaxStdout        = 32 << 20
-	MaxStderr        = 64 << 10
+	// MaxStdoutGH es el tope de stdout de gh (una lista de PRs nunca debería acercarse).
+	MaxStdoutGH = 8 << 20
+	MaxStderr   = 64 << 10
 	// StderrSnippet es el tope de stderr que se reenvía (T14).
 	StderrSnippet = 4 << 10
 )
@@ -233,7 +235,11 @@ func (r *Real) exec(parent context.Context, req Request, extra []ConfigPair) (Re
 	cmd.Env = BuildEnv(req.Tool, r.opts.Environ(), extra, r.opts.ForbiddenRoots)
 	cmd.WaitDelay = r.opts.WaitDelay
 	configureProc(cmd)
-	stdout := &limitWriter{max: r.opts.MaxStdout, cancel: cancel}
+	maxOut := r.opts.MaxStdout
+	if req.Tool == GH {
+		maxOut = min(maxOut, MaxStdoutGH)
+	}
+	stdout := &limitWriter{max: maxOut, cancel: cancel}
 	stderr := &limitWriter{max: r.opts.MaxStderr, cancel: cancel}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 
