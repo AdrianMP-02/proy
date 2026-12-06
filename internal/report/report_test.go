@@ -56,7 +56,7 @@ func TestFullReportsValidate(t *testing.T) {
 	num := func(n int) *int { return &n }
 	st := report.NewStatus("0.1.0", "2026-12-06T10:15:00Z", false)
 	st.Repos = []report.Repo{{
-		Path: "~/code/api", Name: "api", Branch: str("main"), Head: "a1b2c3d", Upstream: str("origin/main"),
+		Path: "~/code/api", Name: "api", Branch: str("main"), Head: str("a1b2c3d"), Upstream: str("origin/main"),
 		Ahead: num(1), Behind: num(0), LastCommit: &report.LastCommit{SHA: "a1b2c3d", CommittedAt: "2026-12-05T18:02:11Z"},
 		Remote: &report.Remote{Name: "origin", Host: "github.com", Owner: "o", Repo: "api"},
 		GitHub: report.GitHub{Status: "ok", PRs: []report.PR{{
@@ -65,7 +65,7 @@ func TestFullReportsValidate(t *testing.T) {
 		}}},
 		Errors: []report.RepoError{},
 	}, {
-		Path: "~/code/notas", Name: "notas", Head: "9f8e7d6", LastCommit: &report.LastCommit{SHA: "9f8e7d6", CommittedAt: "2026-11-30T20:00:00Z"},
+		Path: "~/code/notas", Name: "notas", Head: str("9f8e7d6"), LastCommit: &report.LastCommit{SHA: "9f8e7d6", CommittedAt: "2026-11-30T20:00:00Z"},
 		GitHub: report.GitHub{Status: "not_github", PRs: []report.PR{}}, Errors: []report.RepoError{},
 	}}
 	doc, _ := schematest.Marshal(st)
@@ -136,7 +136,7 @@ func TestRenderStatusCells(t *testing.T) {
 	str := func(s string) *string { return &s }
 	r := report.NewStatus("v", "t", false)
 	r.Repos = []report.Repo{
-		{Path: "~/a", Name: "a", Detached: true, Head: "abc1234", Dirty: report.Dirty{Staged: 1, Unstaged: 2, Untracked: 3, Conflicted: 4}, StashCount: 2, Errors: []report.RepoError{}},
+		{Path: "~/a", Name: "a", Detached: true, Head: str("abc1234"), Dirty: report.Dirty{Staged: 1, Unstaged: 2, Untracked: 3, Conflicted: 4}, StashCount: 2, Errors: []report.RepoError{}},
 		{Path: "~/b", Name: "b", Branch: str("main\x1b]52;c;ZZZ\x07"), Clean: true, Errors: []report.RepoError{}},
 		{Path: "~/c", Name: "c", Errors: []report.RepoError{{Code: "unsafe_gitdir", Message: "m"}, {Code: "timeout", Message: "m"}}},
 	}

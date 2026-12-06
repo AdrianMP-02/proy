@@ -28,7 +28,7 @@ func branchCell(p Repo) string {
 	case p.Branch != nil:
 		return TerminalSafe(*p.Branch)
 	case p.Detached:
-		return "(detached " + TerminalSafe(p.Head) + ")"
+		return "(detached " + TerminalSafe(derefOr(p.Head)) + ")"
 	}
 	return "-"
 }
@@ -82,4 +82,11 @@ func RenderDoctor(w io.Writer, r DoctorReport) error {
 			orDash(f.Repo), TerminalSafe(f.Subject), TerminalSafe(f.Message))
 	}
 	return t.Flush()
+}
+
+func derefOr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

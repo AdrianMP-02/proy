@@ -115,7 +115,8 @@ func one(ctx context.Context, d discover.Repo, opts Options) report.Repo {
 	rep.Clean = rep.Dirty == (report.Dirty{})
 	rep.StashCount = info.StashCount
 	if c := info.LastCommit; c != nil {
-		rep.Head = c.SHA
+		head := c.SHA
+		rep.Head = &head
 		rep.LastCommit = &report.LastCommit{SHA: c.SHA, CommittedAt: c.CommittedAt}
 	}
 	if rm := info.Remote; rm != nil {

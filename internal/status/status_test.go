@@ -40,7 +40,7 @@ func TestCleanRepoNoRemoteNoUpstream(t *testing.T) {
 	if r.Upstream != nil || r.Ahead != nil || r.Behind != nil || r.Remote != nil || r.StashCount != 0 {
 		t.Errorf("sin upstream/remoto: %+v", r)
 	}
-	if r.LastCommit == nil || r.Head == "" || r.Head != r.LastCommit.SHA {
+	if r.LastCommit == nil || r.Head == nil || *r.Head != r.LastCommit.SHA {
 		t.Errorf("último commit: %+v", r)
 	}
 	if _, err := time.Parse(time.RFC3339, r.LastCommit.CommittedAt); err != nil || !strings.HasSuffix(r.LastCommit.CommittedAt, "Z") {
@@ -55,7 +55,7 @@ func TestUnbornRepo(t *testing.T) {
 	dir := t.TempDir()
 	gittest.Git(t, dir, "init", "-q", "-b", "trunk")
 	r := buildOne(t, real(t), dir)
-	if len(r.Errors) != 0 || r.Branch == nil || *r.Branch != "trunk" || r.LastCommit != nil || r.Head != "" || !r.Clean {
+	if len(r.Errors) != 0 || r.Branch == nil || *r.Branch != "trunk" || r.LastCommit != nil || r.Head != nil || !r.Clean {
 		t.Fatalf("%+v", r)
 	}
 }
@@ -64,7 +64,7 @@ func TestDetachedHead(t *testing.T) {
 	dir := gittest.NewRepo(t)
 	gittest.Git(t, dir, "checkout", "-q", "--detach")
 	r := buildOne(t, real(t), dir)
-	if len(r.Errors) != 0 || !r.Detached || r.Branch != nil || r.Head == "" {
+	if len(r.Errors) != 0 || !r.Detached || r.Branch != nil || r.Head == nil {
 		t.Fatalf("%+v", r)
 	}
 }
