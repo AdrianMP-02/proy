@@ -74,7 +74,9 @@ type PR struct {
 
 // GitHub agrupa el estado de GitHub de un repo.
 type GitHub struct {
-	Status string `json:"status" jsonschema:"enum=ok,enum=not_github,enum=gh_missing,enum=gh_unauthenticated,enum=offline,enum=error"`
+	// Status es un conjunto ABIERTO (ADR-0002 §1): los consumidores deben
+	// tolerar valores desconocidos.
+	Status string `json:"status" jsonschema:"example=ok,example=not_github,example=gh_missing,example=gh_unauthenticated,example=offline,example=error,example=not_checked" jsonschema_description:"Open set: consumers must tolerate unknown values. Known: ok, not_github, gh_missing, gh_unauthenticated, offline, error, not_checked (PRs not queried yet)."`
 	PRs    []PR   `json:"prs"`
 }
 
@@ -83,7 +85,7 @@ type Repo struct {
 	Path       string      `json:"path" sanitize:"identity"`
 	Name       string      `json:"name" sanitize:"identity"`
 	Branch     *string     `json:"branch" jsonschema:"oneof_type=string;null"`
-	Head       string      `json:"head"`
+	Head       *string     `json:"head" jsonschema:"oneof_type=string;null"`
 	Detached   bool        `json:"detached"`
 	Upstream   *string     `json:"upstream" jsonschema:"oneof_type=string;null"`
 	Ahead      *int        `json:"ahead" jsonschema:"oneof_type=integer;null"`
@@ -91,7 +93,7 @@ type Repo struct {
 	Dirty      Dirty       `json:"dirty"`
 	Clean      bool        `json:"clean"`
 	StashCount int         `json:"stash_count"`
-	LastCommit LastCommit  `json:"last_commit"`
+	LastCommit *LastCommit `json:"last_commit"`
 	Remote     *Remote     `json:"remote"`
 	GitHub     GitHub      `json:"github"`
 	Errors     []RepoError `json:"errors"`

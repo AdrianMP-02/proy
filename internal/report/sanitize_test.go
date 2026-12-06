@@ -132,6 +132,50 @@ func TestSanitizeAllWalksEverything(t *testing.T) {
 	report.SanitizeAll(s, "") // no puntero: no-op
 }
 
+// BAJO (hito 1): la ruta de un paquete scoped de npm no es userinfo, pero
+// ninguna variante con contraseña puede pasar.
+func TestRedactUserinfoNpmScopeVsPassword(t *testing.T) {
+	keep := []string{
+		"https://registry.npmjs.org/@types/node",
+		"https://registry.npmjs.org/@types/node/-/node-1.0.0.tgz",
+		"GET https://registry.npmjs.org/@scope%2fpkg 404",
+		"see https://github.com/o/r/blob/main/@x/y",
+	}
+	for _, k := range keep {
+		if got := report.Sanitize(k); got != k {
+			t.Errorf("sobre-redacta %q -> %q", k, got)
+		}
+	}
+	// Userinfo con ":" y otra "@" más adelante: se sobre-redacta hasta la última "@".
+	if got := report.Sanitize("https://u:SECRET@host/@types/node@1.0"); got != "https://***@1.0" {
+		t.Errorf("userinfo + ruta scoped: %q", got)
+	}
+	if got := report.Sanitize("https://u:p@a/ss@host/x"); got != "https://***@host/x" {
+		t.Errorf("u:p@a/ss@host: %q", got)
+	}
+	// Con userinfo sin "@" extra en la ruta se conserva host y ruta.
+	if got := report.Sanitize("https://u:SECRET@host/x/y"); got != "https://***@host/x/y" {
+		t.Errorf("userinfo normal: %q", got)
+	}
+	// Límite documentado (BAJO-2): userinfo sin ":" con "/" no se redacta.
+	if got := report.Sanitize("https://tok/en@host"); got != "https://tok/en@host" {
+		t.Errorf("límite documentado cambiado: %q", got)
+	}
+	for _, leak := range []string{
+		"https://u:pa/ssSECRET@host/x", "https://u:p@a/ssSECRET@host/x", "https://u:p@ssSECRET@host/x", "https://u:SECRET@host/@types/node",
+		"https://u:12/SECRET@host", "https://TOKEN@host/@types/node",
+	} {
+		got := report.Sanitize(leak)
+		if strings.Contains(got, "SECRET") || strings.Contains(got, "TOKEN") || !strings.Contains(got, report.Redacted) {
+			t.Errorf("filtra %q -> %q", leak, got)
+		}
+	}
+	// Límite documentado: host:puerto + "/@" se sobre-redacta (prefiere redactar de más).
+	if got := report.Sanitize("https://h:8080/@types/node"); !strings.Contains(got, report.Redacted) {
+		t.Errorf("host:puerto debe sobre-redactar: %q", got)
+	}
+}
+
 func TestTerminalSafe(t *testing.T) {
 	cases := map[string]string{
 		"a\x1b]52;c;ZXZpbA==\x07b":             "ab",

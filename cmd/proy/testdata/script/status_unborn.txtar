@@ -1,0 +1,15 @@
+# Golden de un repo recién iniciado, sin commits: head y last_commit son null,
+# el JSON valida contra el esquema y no hay errores.
+exec git init -q -b trunk repos/fresh
+exec proy status --json --root $WORK/repos
+jsonschema status stdout
+stdout '"schema_version": "1.0"'
+stdout '"branch": "trunk"'
+stdout '"head": null'
+stdout '"last_commit": null'
+stdout '"upstream": null'
+stdout '"remote": null'
+stdout '"clean": true'
+stdout '"status": "not_github"'
+stdout '"errors": \[\]'
+! stderr .

@@ -36,6 +36,9 @@ var (
 	ErrUnsafeBinary = errors.New("runner: unsafe binary location")
 	// ErrOutputLimit: el hijo superó el tope de salida y se abortó (T11).
 	ErrOutputLimit = errors.New("runner: output_limit exceeded")
+	// ErrUnsafeFilter: no se pudieron enumerar (y neutralizar) los drivers
+	// filter.* del repo; fail-closed (ADR-0003 T02.2): no se ejecuta nada más.
+	ErrUnsafeFilter = errors.New("runner: unsafe_filter_driver")
 	// ErrTimeout: el hijo superó su timeout y se mató su grupo de procesos.
 	ErrTimeout = errors.New("runner: timeout")
 )

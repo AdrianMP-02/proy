@@ -59,7 +59,7 @@ func GenerateSchema(kind string) ([]byte, error) {
 // nullableObjects lista los campos puntero a struct (definición, propiedad):
 // invopop los emite como $ref simple, así que se envuelven en oneOf con null
 // para cumplir "si un dato no aplica, el campo es null" (ADR-0002 §1).
-var nullableObjects = [][2]string{{"Repo", "remote"}}
+var nullableObjects = [][2]string{{"Repo", "remote"}, {"Repo", "last_commit"}}
 
 func nullablePointers(doc any) {
 	root, _ := doc.(map[string]any)

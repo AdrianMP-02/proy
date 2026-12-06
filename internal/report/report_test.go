@@ -56,8 +56,8 @@ func TestFullReportsValidate(t *testing.T) {
 	num := func(n int) *int { return &n }
 	st := report.NewStatus("0.1.0", "2026-12-06T10:15:00Z", false)
 	st.Repos = []report.Repo{{
-		Path: "~/code/api", Name: "api", Branch: str("main"), Head: "a1b2c3d", Upstream: str("origin/main"),
-		Ahead: num(1), Behind: num(0), LastCommit: report.LastCommit{SHA: "a1b2c3d", CommittedAt: "2026-12-05T18:02:11Z"},
+		Path: "~/code/api", Name: "api", Branch: str("main"), Head: str("a1b2c3d"), Upstream: str("origin/main"),
+		Ahead: num(1), Behind: num(0), LastCommit: &report.LastCommit{SHA: "a1b2c3d", CommittedAt: "2026-12-05T18:02:11Z"},
 		Remote: &report.Remote{Name: "origin", Host: "github.com", Owner: "o", Repo: "api"},
 		GitHub: report.GitHub{Status: "ok", PRs: []report.PR{{
 			Number: 1, Title: "t", URL: "https://github.com/o/api/pull/1", State: "open", HeadRef: "a", BaseRef: "main",
@@ -65,7 +65,7 @@ func TestFullReportsValidate(t *testing.T) {
 		}}},
 		Errors: []report.RepoError{},
 	}, {
-		Path: "~/code/notas", Name: "notas", Head: "9f8e7d6", LastCommit: report.LastCommit{SHA: "9f8e7d6", CommittedAt: "2026-11-30T20:00:00Z"},
+		Path: "~/code/notas", Name: "notas", Head: str("9f8e7d6"), LastCommit: &report.LastCommit{SHA: "9f8e7d6", CommittedAt: "2026-11-30T20:00:00Z"},
 		GitHub: report.GitHub{Status: "not_github", PRs: []report.PR{}}, Errors: []report.RepoError{},
 	}}
 	doc, _ := schematest.Marshal(st)
@@ -129,5 +129,28 @@ func TestRenderHuman(t *testing.T) {
 	}
 	if strings.ContainsAny(b.String(), "\u202e") || strings.Count(b.String(), "\n") != 2 {
 		t.Errorf("salida: %q", b.String())
+	}
+}
+
+func TestRenderStatusCells(t *testing.T) {
+	str := func(s string) *string { return &s }
+	r := report.NewStatus("v", "t", false)
+	r.Repos = []report.Repo{
+		{Path: "~/a", Name: "a", Detached: true, Head: str("abc1234"), Dirty: report.Dirty{Staged: 1, Unstaged: 2, Untracked: 3, Conflicted: 4}, StashCount: 2, Errors: []report.RepoError{}},
+		{Path: "~/b", Name: "b", Branch: str("main\x1b]52;c;ZZZ\x07"), Clean: true, Errors: []report.RepoError{}},
+		{Path: "~/c", Name: "c", Errors: []report.RepoError{{Code: "unsafe_gitdir", Message: "m"}, {Code: "timeout", Message: "m"}}},
+	}
+	var b bytes.Buffer
+	if err := report.RenderStatus(&b, r); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	for _, want := range []string{"(detached abc1234)", "+1 ~2 ?3 !4", "clean", "unsafe_gitdir,timeout"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("falta %q en\n%s", want, out)
+		}
+	}
+	if strings.ContainsAny(out, "\x1b\x07") || strings.Contains(out, "ZZZ") {
+		t.Errorf("secuencias de escape en la tabla:\n%q", out)
 	}
 }

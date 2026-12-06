@@ -14,6 +14,7 @@ import (
 	"github.com/AdrianMP-02/proy/internal/cli"
 	"github.com/AdrianMP-02/proy/internal/report"
 	"github.com/AdrianMP-02/proy/internal/runner"
+	"github.com/AdrianMP-02/proy/internal/runner/gittest"
 	"github.com/AdrianMP-02/proy/internal/schematest"
 )
 
@@ -274,7 +275,7 @@ func TestVersionAndMain(t *testing.T) {
 func TestMainWithRealRunnerAndRoot(t *testing.T) {
 	// Solo se omite si git no está instalado; cualquier otro fallo es real.
 	if res := runner.Resolve(runner.ResolveOptions{Tools: []runner.Tool{runner.Git}}); errors.Is(res.Problems[runner.Git], runner.ErrToolMissing) {
-		t.Skip("git no está instalado")
+		gittest.Inconclusive(t, "git no está instalado")
 	}
 	root := t.TempDir()
 	var out, errb bytes.Buffer

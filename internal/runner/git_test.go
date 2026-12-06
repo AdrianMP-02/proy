@@ -224,7 +224,7 @@ func TestFilterOverridesFromConfig(t *testing.T) {
 		"filter.x.clean", "filter.x.smudge", "filter.x.process", "filter.x.required",
 		"filter.my f.clean", "filter.my f.required", "filter.a.b.process",
 	} {
-		exp := "/bin/false"
+		exp := "/dev/null"
 		if strings.HasSuffix(want, ".required") {
 			exp = "false"
 		}
