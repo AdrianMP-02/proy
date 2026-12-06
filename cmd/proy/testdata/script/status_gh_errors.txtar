@@ -1,0 +1,90 @@
+# gh FALSO que falla de distintas formas: un repo con gh roto no tumba al resto,
+# el código es 3 (parcial) y nunca 4 mientras git se lea bien; los mensajes son
+# fijos (no copian el stderr de gh) y la salida enorme o malformada queda acotada.
+env NO_COLOR=1
+env PATH=$WORK/bin:$PATH
+chmod 755 bin/gh
+
+exec git init -q -b main repos/good
+exec git -C repos/good commit -q --allow-empty -m init
+exec git -C repos/good remote add origin https://github.com/o/good.git
+exec git init -q -b main repos/unauth
+exec git -C repos/unauth commit -q --allow-empty -m init
+exec git -C repos/unauth remote add origin https://github.com/o/unauth.git
+exec git init -q -b main repos/rate
+exec git -C repos/rate commit -q --allow-empty -m init
+exec git -C repos/rate remote add origin https://github.com/o/rate.git
+exec git init -q -b main repos/broken
+exec git -C repos/broken commit -q --allow-empty -m init
+exec git -C repos/broken remote add origin https://github.com/o/broken.git
+exec git init -q -b main repos/huge
+exec git -C repos/huge commit -q --allow-empty -m init
+exec git -C repos/huge remote add origin https://github.com/o/huge.git
+exec git init -q -b main repos/net
+exec git -C repos/net commit -q --allow-empty -m init
+exec git -C repos/net remote add origin https://github.com/o/net.git
+
+exec sh -c 'proy status --json --root $WORK/repos >out.json 2>err.txt; echo code=$?'
+stdout 'code=3'
+exec cat out.json
+jsonschema status out.json
+stdout '"status": "gh_unauthenticated"'
+stdout '"status": "rate_limited"'
+stdout '"status": "offline"'
+stdout '"code": "gh_unauthenticated"'
+stdout '"code": "gh_rate_limited"'
+stdout '"code": "gh_network"'
+stdout '"code": "gh_malformed"'
+stdout '"code": "gh_output_limit"'
+# El repo bueno sí tiene sus PRs; los demás, prs vacío.
+stdout '"title": "fine"'
+# Avisos concretos por repo en stderr; ningún stderr de gh se copia.
+exec cat err.txt
+stdout 'gh_unauthenticated'
+stdout 'gh_rate_limited'
+stdout 'gh_output_limit'
+! stdout 'SECRETLEAK'
+! stdout 'ghp_'
+exec cat out.json
+! stdout 'SECRETLEAK'
+! stdout 'ghp_'
+! stdout '<html>'
+
+# Tabla humana: causa visible por repo y código 3.
+exec sh -c 'proy status --root $WORK/repos 2>/dev/null; echo code=$?'
+stdout 'no-auth'
+stdout 'rate_limited'
+stdout 'code=3'
+
+# Todos los repos con gh roto: sigue siendo 3 (git está completo), no 4.
+rm repos/good
+exec sh -c 'proy status --json --root $WORK/repos >/dev/null 2>&1; echo code=$?'
+stdout 'code=3'
+
+-- bin/gh --
+#!/bin/sh
+d=$(dirname "$0")
+t=$(echo "$4" | tr 'A-Z/' 'a-z_')
+[ -f "$d/resp/$t.huge" ] && { head -c 40000000 /dev/zero | tr '\0' x; exit 0; }
+[ -f "$d/resp/$t.err" ] && { cat "$d/resp/$t.err" >&2; exit "$(cat "$d/resp/$t.code")"; }
+cat "$d/resp/$t.json"
+-- bin/resp/github.com_o_good.json --
+[{"number":7,"title":"fine","url":"https://github.com/o/good/pull/7","state":"OPEN","isDraft":false,"headRefName":"x","baseRefName":"main","isCrossRepository":false,"reviewDecision":"","statusCheckRollup":[],"updatedAt":"2026-12-05T09:00:00Z"}]
+-- bin/resp/github.com_o_unauth.err --
+To get started with GitHub CLI, please run:  gh auth login
+SECRETLEAK
+-- bin/resp/github.com_o_unauth.code --
+4
+-- bin/resp/github.com_o_rate.err --
+HTTP 403: API rate limit exceeded for user ID 42. SECRETLEAK
+-- bin/resp/github.com_o_rate.code --
+1
+-- bin/resp/github.com_o_net.err --
+error connecting to api.github.com
+check your internet connection SECRETLEAK
+-- bin/resp/github.com_o_net.code --
+1
+-- bin/resp/github.com_o_broken.json --
+<html>SECRETLEAK this is not json</html>
+-- bin/resp/github.com_o_huge.huge --
+x

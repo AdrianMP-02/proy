@@ -27,6 +27,16 @@
     "GitHub": {
       "additionalProperties": false,
       "properties": {
+        "current_pr": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "prs": {
           "items": {
             "$ref": "#/$defs/PR"
@@ -34,13 +44,14 @@
           "type": "array"
         },
         "status": {
-          "description": "Open set: consumers must tolerate unknown values. Known: ok, not_github, gh_missing, gh_unauthenticated, offline, error, not_checked (PRs not queried yet).",
+          "description": "Open set: consumers must tolerate unknown values and treat them as no PR data. Known: ok, not_github (no remote, other host or not a GitHub slug), gh_missing, gh_unauthenticated, offline (--offline, or GitHub unreachable), rate_limited, error, not_checked (github.enabled = false).",
           "examples": [
             "ok",
             "not_github",
             "gh_missing",
             "gh_unauthenticated",
             "offline",
+            "rate_limited",
             "error",
             "not_checked"
           ],
@@ -49,7 +60,8 @@
       },
       "required": [
         "status",
-        "prs"
+        "prs",
+        "current_pr"
       ],
       "type": "object"
     },
@@ -95,11 +107,14 @@
           "type": "integer"
         },
         "relation": {
-          "enum": [
-            "author",
-            "review_requested"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "review_decision": {
           "oneOf": [

@@ -1,0 +1,25 @@
+# Sin gh en el PATH: github.status = gh_missing, aviso concreto, código 3 y el
+# resto del repo (git) se informa igual. Un repo sin remoto sigue en not_github.
+env NO_COLOR=1
+env PATH=$MINPATH
+
+exec git init -q -b main repos/gh
+exec git -C repos/gh commit -q --allow-empty -m init
+exec git -C repos/gh remote add origin https://github.com/o/gh.git
+exec git init -q -b main repos/local
+exec git -C repos/local commit -q --allow-empty -m init
+
+exec /bin/sh -c 'proy status --json --root $WORK/repos >out.json 2>err.txt; echo code=$?'
+stdout 'code=3'
+jsonschema status out.json
+grep '"status": "gh_missing"' out.json
+grep '"status": "not_github"' out.json
+grep '"code": "gh_missing"' out.json
+grep '"branch": "main"' out.json
+grep 'gh_missing' err.txt
+
+# Con --offline no hace falta gh: código 0.
+exec /bin/sh -c 'proy status --offline --json --root $WORK/repos >/dev/null 2>&1; echo code=$?'
+stdout 'code=0'
+exec /bin/sh -c 'proy status --root $WORK/repos 2>/dev/null; echo code=$?'
+stdout 'no-gh'
