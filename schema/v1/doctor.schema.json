@@ -90,9 +90,11 @@
           "type": "string"
         },
         "evidence": {
+          "description": "Check-specific data (open object, documented per check in ADR-0002 section 4).",
           "type": "object"
         },
         "fix_hint": {
+          "description": "Suggested command, shell-safe (single-quoted POSIX); null when a value is not whitelisted. proy never runs it.",
           "oneOf": [
             {
               "type": "string"

@@ -1,12 +1,12 @@
-# git < 2.31 -> código 2 (la comprobación va por el Runner endurecido).
+# git < 2.44 -> código 2 (la comprobación va por el Runner endurecido).
 chmod 755 bin/git
 env PATH=$WORK/bin:$PATH
 exec sh -c 'proy status --json --root $WORK/repos >out.txt 2>err.txt; echo code=$?'
 stdout 'code=2'
 exec cat err.txt
-stdout '2\.31'
+stdout '2\.44'
 
 -- bin/git --
 #!/bin/sh
-echo "git version 2.30.2"
+echo "git version 2.43.0"
 -- repos/.keep --

@@ -124,7 +124,10 @@ func BuildEnv(tool Tool, environ []string, extraGit []ConfigPair, forbiddenRoots
 		for i, p := range pairs {
 			env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, p.Key), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, p.Value))
 		}
-		env = append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+		env = append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0",
+			// Un clon parcial (remote.X.promisor) haría un lazy fetch al leer un objeto
+			// ausente: red hacia una URL del repo y packs nuevos en .git. Requiere git >= 2.44.
+			"GIT_NO_LAZY_FETCH=1")
 		if tool == GH {
 			copyVars(ghEnv)
 			env = append(env, "GH_PROMPT_DISABLED=1", "GH_PAGER=cat", "GH_NO_UPDATE_NOTIFIER=1")

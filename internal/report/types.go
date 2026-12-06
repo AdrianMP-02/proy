@@ -76,6 +76,10 @@ type PR struct {
 	// CrossRepo (PR desde un fork) no se serializa: solo evita que un PR de un
 	// fork cuente como base de una pila o como PR de la rama actual.
 	CrossRepo bool `json:"-"`
+	// HeadOID (headRefOid) y MergedAt solo se rellenan en los PRs fusionados
+	// que consulta doctor; nunca se serializan.
+	HeadOID  string `json:"-"`
+	MergedAt string `json:"-"`
 }
 
 // GitHub agrupa el estado de GitHub de un repo.
@@ -151,8 +155,8 @@ type Finding struct {
 	Repo     *string        `json:"repo" jsonschema:"oneof_type=string;null"`
 	Subject  string         `json:"subject"`
 	Message  string         `json:"message"`
-	Evidence map[string]any `json:"evidence"`
-	FixHint  *string        `json:"fix_hint" jsonschema:"oneof_type=string;null"`
+	Evidence map[string]any `json:"evidence" jsonschema_description:"Check-specific data (open object, documented per check in ADR-0002 section 4)."`
+	FixHint  *string        `json:"fix_hint" jsonschema:"oneof_type=string;null" jsonschema_description:"Suggested command, shell-safe (single-quoted POSIX); null when a value is not whitelisted. proy never runs it."`
 }
 
 // DoctorReport es la salida de `proy doctor --json`.
