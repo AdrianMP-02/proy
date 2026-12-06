@@ -92,3 +92,19 @@ func TestRenderPRsAndBaseColumns(t *testing.T) {
 		t.Errorf("secuencias de escape en la tabla:\n%q", out)
 	}
 }
+
+func TestGHErrorDoesNotHideGitColumns(t *testing.T) {
+	r := report.NewStatus("v", "t", false)
+	r.Repos = []report.Repo{
+		{Path: "~/a", Clean: true, GitHub: report.GitHub{Status: "gh_unauthenticated", PRs: []report.PR{}}, Errors: []report.RepoError{{Code: "gh_unauthenticated", Message: "m"}}},
+		{Path: "~/b", Clean: true, Errors: []report.RepoError{{Code: "git_error", Message: "m"}}},
+	}
+	var b bytes.Buffer
+	if err := report.RenderStatus(&b, r); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(b.String(), "\n")
+	if !strings.Contains(lines[1], "clean") || strings.Contains(lines[2], "clean") {
+		t.Errorf("\n%s", b.String())
+	}
+}
