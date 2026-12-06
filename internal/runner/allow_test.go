@@ -43,9 +43,9 @@ func TestValidateAllowed(t *testing.T) {
 		req(runner.UV, "--version"),
 		req(runner.UV, uvArgs("/r/.venv/bin/python")...),
 		req(runner.OSV, "--version"),
-		req(runner.OSV, osvArgs("/r/package-lock.json")...),
-		req(runner.OSV, osvArgs("/r/package-lock.json", "/r/uv.lock", "/r/pnpm-lock.yaml", "/r/yarn.lock", "/r/gradle.lockfile", "/r/pubspec.lock")...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), runner.OSVFlagOfflineVulns, runner.OSVFlagDownloadDBs)...),
+		osvReq(osvArgs("package-lock.json")),
+		osvReq(osvArgs("package-lock.json", "uv.lock", "pnpm-lock.yaml", "yarn.lock", "gradle.lockfile", "pubspec.lock")),
+		osvReq(append(osvArgs("uv.lock"), runner.OSVFlagOfflineVulns, runner.OSVFlagDownloadDBs)),
 	}
 	for _, r := range ok {
 		if err := runner.Validate(r); err != nil {
@@ -192,30 +192,34 @@ func TestValidateDenied(t *testing.T) {
 		req(runner.OSV, "scan", "source", "--format", "table", "--no-resolve", "--config", runner.OSVEmptyConfig, "-L", "/r/uv.lock"),
 		req(runner.OSV, "scan", "source", "--format", "json", "--no-resolve", "--config", "/repo/osv-scanner.toml", "-L", "/r/uv.lock"),
 		req(runner.OSV, "scan", "source", "--format", "json", "--no-resolve", "--config", "/tmp/e.toml", "-L", "/r/uv.lock"),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--config", runner.OSVEmptyConfig)...),
+		osvReq(append(osvArgs("uv.lock"), "--config", runner.OSVEmptyConfig)),
 		req(runner.OSV, "scan", "source", "--format", "json", "--no-resolve", "--config", runner.OSVEmptyConfig, "-L", "rel/uv.lock"),
 		req(runner.OSV, "scan", "source", "--format", "json", "--no-resolve", "--config", runner.OSVEmptyConfig, "-L", "/r/../etc/uv.lock"),
 		req(runner.OSV, "scan", "source", "--format", "json", "--no-resolve", "--config", runner.OSVEmptyConfig, "-L"),
-		req(runner.OSV, osvArgs("/r/Cargo.lock")...),
-		req(runner.OSV, osvArgs("/r/go.mod")...),
-		req(runner.OSV, osvArgs("/r/pom.xml")...),
-		req(runner.OSV, osvArgs("/r/package.json")...),
-		req(runner.OSV, osvArgs("/etc/passwd")...),
-		req(runner.OSV, osvArgs("/r/uv.lock", "/r/uv.lock")...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--lockfile", "/r/yarn.lock")...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--experimental-all-packages")...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--x-plugins", "x")...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--x-exclude", "x")...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--insecure")...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--data-source", "native")...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--maven-registry", "http://evil")...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), "-r")...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--call-analysis", "go")...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), "--offline")...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), runner.OSVFlagOfflineVulns)...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), runner.OSVFlagDownloadDBs)...),
-		req(runner.OSV, append(osvArgs("/r/uv.lock"), "/r")...),
-		req(runner.OSV, osvArgs("/r/a\nlock")...),
+		osvReq(osvArgs("Cargo.lock")),
+		osvReq(osvArgs("go.mod")),
+		osvReq(osvArgs("pom.xml")),
+		osvReq(osvArgs("package.json")),
+		osvReq(osvArgs("../etc/passwd")),
+		osvReq(osvArgs("uv.lock", "uv.lock")),
+		osvReq(append(osvArgs("uv.lock"), "--lockfile", "/r/yarn.lock")),
+		osvReq(append(osvArgs("uv.lock"), "--experimental-all-packages")),
+		osvReq(append(osvArgs("uv.lock"), "--x-plugins", "x")),
+		osvReq(append(osvArgs("uv.lock"), "--x-exclude", "x")),
+		osvReq(append(osvArgs("uv.lock"), "--insecure")),
+		osvReq(append(osvArgs("uv.lock"), "--data-source", "native")),
+		osvReq(append(osvArgs("uv.lock"), "--maven-registry", "http://evil")),
+		osvReq(append(osvArgs("uv.lock"), "-r")),
+		osvReq(append(osvArgs("uv.lock"), "--call-analysis", "go")),
+		osvReq(append(osvArgs("uv.lock"), "--offline")),
+		osvReq(append(osvArgs("uv.lock"), runner.OSVFlagOfflineVulns)),
+		osvReq(append(osvArgs("uv.lock"), runner.OSVFlagDownloadDBs)),
+		osvReq(append(osvArgs("uv.lock"), "/r")),
+		osvReq(osvArgs("a\nlock")),
+		osvReq(append(osvArgs("uv.lock")[:7], "-L", "/r/uv.lock")), // ruta del repo, no copia
+		{Tool: runner.OSV, Args: osvArgs("uv.lock"), Stage: map[string][]byte{"uv.lock": {}, "yarn.lock": {}}},
+		{Tool: runner.OSV, Args: osvArgs("uv.lock")},
+		{Tool: runner.OSV, Args: []string{"--version"}, Stage: map[string][]byte{"uv.lock": {}}},
 		req(runner.Git, "version\x00"),
 	}
 	for _, r := range bad {
@@ -262,7 +266,20 @@ func uvArgs(python string) []string {
 func osvArgs(lockfiles ...string) []string {
 	a := []string{"scan", "source", "--format", "json", "--no-resolve", "--config", runner.OSVEmptyConfig}
 	for _, l := range lockfiles {
-		a = append(a, "-L", l)
+		a = append(a, "-L", runner.OSVStageDir+"/"+l)
 	}
 	return a
+}
+
+// osvReq arma una petición con una copia por cada -L que lleve el marcador.
+func osvReq(args []string) runner.Request {
+	r := runner.Request{Tool: runner.OSV, Args: args, Stage: map[string][]byte{}}
+	for i, a := range args {
+		if a == "-L" && i+1 < len(args) {
+			if name, ok := strings.CutPrefix(args[i+1], runner.OSVStageDir+"/"); ok {
+				r.Stage[name] = []byte("{}")
+			}
+		}
+	}
+	return r
 }
