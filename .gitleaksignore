@@ -1,0 +1,2 @@
+# Fixture de test con un token obviamente falso en el commit 2527526 (ya sustituida por un valor de baja entropia).
+2527526b17a0c5810faac0310cf3fb70880c6ffe:cmd/proy/testdata/script/config_token_rejected.txtar:generic-api-key:12
