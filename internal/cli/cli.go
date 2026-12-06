@@ -259,7 +259,7 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 	case report.KindStatus:
 		r := report.NewStatus(Version(), now, cfg.Offline)
 		repos, err := status.Build(cmd.Context(), found.Repos, status.Options{
-			Runner: rn, GitHubHost: cfg.GitHub.Host, GitHubDisabled: !cfg.GitHub.Enabled, Offline: cfg.Offline,
+			Runner: rn, GitHubHost: cfg.GitHub.Host, GitHubDisabled: !cfg.GitHub.Enabled, LongLivedBranches: cfg.GitHub.LongLivedBranches, Offline: cfg.Offline,
 		})
 		if err != nil {
 			return err // cancelación: Execute responde 130
