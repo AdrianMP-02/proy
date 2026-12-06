@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -36,19 +37,24 @@ func Version() string {
 // App agrupa las dependencias inyectables (reloj, entorno, runner) para los tests.
 type App struct {
 	Stdout, Stderr io.Writer
-	Getenv         func(string) string
-	Now            func() time.Time
-	Home           func() (string, error)
-	Cwd            func() (string, error)
-	UserConfigDir  func() (string, error)
+	// Ctx es el contexto padre (por defecto Background); los tests lo cancelan.
+	Ctx           context.Context
+	Getenv        func(string) string
+	Now           func() time.Time
+	Home          func() (string, error)
+	Cwd           func() (string, error)
+	UserConfigDir func() (string, error)
 	// NewRunner construye el Runner a partir de los binarios resueltos; los
 	// tests inyectan uno falso.
-	NewRunner func(runner.Resolved, time.Duration) runner.Runner
+	NewRunner func(res runner.Resolved, timeout time.Duration, forbiddenRoots []string) runner.Runner
 	// Resolve localiza los binarios (T09); por defecto runner.Resolve.
 	Resolve func(runner.ResolveOptions) runner.Resolved
 }
 
 func (a *App) defaults() {
+	if a.Ctx == nil {
+		a.Ctx = context.Background()
+	}
 	if a.Getenv == nil {
 		a.Getenv = os.Getenv
 	}
@@ -68,8 +74,8 @@ func (a *App) defaults() {
 		a.Resolve = runner.Resolve
 	}
 	if a.NewRunner == nil {
-		a.NewRunner = func(res runner.Resolved, timeout time.Duration) runner.Runner {
-			return runner.New(runner.Options{Binaries: res.Paths, Timeout: timeout})
+		a.NewRunner = func(res runner.Resolved, timeout time.Duration, forbidden []string) runner.Runner {
+			return runner.New(runner.Options{Binaries: res.Paths, Timeout: timeout, ForbiddenRoots: forbidden})
 		}
 	}
 }
@@ -109,11 +115,16 @@ func (a *App) Execute(args []string) int {
 	root.SetOut(a.Stdout)
 	root.SetErr(a.Stderr)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(a.Ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	err := root.ExecuteContext(ctx)
 	if err == nil {
 		return ExitOK
+	}
+	// Una cancelación (señal) no es un error de uso: 130 con mensaje claro.
+	if ctx.Err() != nil {
+		fmt.Fprintln(a.Stderr, "proy: interrupted")
+		return ExitInterrupted
 	}
 	var ee *exitError
 	if errors.As(err, &ee) {
@@ -163,6 +174,11 @@ func (a *App) newRootCmd() *cobra.Command {
 	return root
 }
 
+// warn escribe un aviso a stderr, siempre saneado (T14).
+func (a *App) warn(format string, args ...any) {
+	fmt.Fprintln(a.Stderr, report.Sanitize("proy: "+fmt.Sprintf(format, args...)))
+}
+
 func (a *App) loadConfig(cmd *cobra.Command, g *globalFlags) (*config.Config, error) {
 	fl := config.Flags{ConfigPath: g.configPath}
 	ch := cmd.Flags().Changed
@@ -196,10 +212,14 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 		return usageErr("%v", err)
 	}
 	if cfg.DefaultRoot {
-		fmt.Fprintf(a.Stderr, "proy: no configuration found; scanning the current directory (depth %d)\n", cfg.Scan.MaxDepth)
+		if cfg.Path == "" {
+			a.warn("no configuration found; scanning the current directory (depth %d)", cfg.Scan.MaxDepth)
+		} else {
+			a.warn("no roots or repos configured; scanning the current directory (depth %d)", cfg.Scan.MaxDepth)
+		}
 	}
 	if cfg.TrustRepos {
-		fmt.Fprintln(a.Stderr, "proy: warning: --trust-repos trusts EVERY repository of this run")
+		a.warn("warning: --trust-repos trusts EVERY repository of this run")
 	}
 
 	// T09: binarios resueltos una vez, fuera de toda raíz o repo escaneado.
@@ -209,7 +229,7 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 		return usageErr("git is required: %v", p)
 	}
 	timeout := time.Duration(cfg.Doctor.TimeoutSeconds) * time.Second
-	rn := a.NewRunner(resolved, timeout)
+	rn := a.NewRunner(resolved, timeout, forbidden)
 	if _, err := runner.CheckGitVersion(cmd.Context(), rn); err != nil {
 		return usageErr("%v", err)
 	}
@@ -222,7 +242,7 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 		return usageErr("%v", err)
 	}
 	for _, w := range found.Warnings {
-		fmt.Fprintln(a.Stderr, "proy: warning:", w)
+		a.warn("warning: %s", w)
 	}
 
 	now := a.Now().UTC().Format(time.RFC3339)
