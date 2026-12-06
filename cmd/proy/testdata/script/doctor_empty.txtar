@@ -4,7 +4,8 @@ stdout '"offline": true'
 stdout '"findings": \[\]'
 jsonschema doctor stdout
 
-# Salida humana: tabla vacía.
+# Salida humana: tabla vacía. Sin gh en el PATH, broad_scopes queda skipped.
+env PATH=$MINPATH
 exec proy doctor --root $WORK/repos
 stdout 'No findings'
 exec proy status --root $WORK/repos
