@@ -3,6 +3,7 @@ package runner
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,8 @@ type ResolveOptions struct {
 	ForbiddenRoots []string
 	// LookPath, para tests; por defecto exec.LookPath.
 	LookPath func(string) (string, error)
+	// Path es el PATH a recorrer; por defecto el del entorno.
+	Path string
 }
 
 // Resolved es el resultado de localizar los binarios, una sola vez.
@@ -37,6 +40,10 @@ func Resolve(opts ResolveOptions) Resolved {
 	if len(tools) == 0 {
 		tools = AllTools
 	}
+	pathVar := opts.Path
+	if pathVar == "" {
+		pathVar = os.Getenv("PATH")
+	}
 	res := Resolved{Paths: map[Tool]string{}, Problems: map[Tool]error{}}
 	for _, t := range tools {
 		p, err := look(string(t))
@@ -48,35 +55,42 @@ func Resolve(opts ResolveOptions) Resolved {
 			res.Problems[t] = fmt.Errorf("%w: %s not found in PATH", ErrToolMissing, t)
 			continue
 		}
-		if err := checkBinary(p, opts.ForbiddenRoots); err != nil {
-			res.Problems[t] = fmt.Errorf("%w: %s: %v", ErrUnsafeBinary, t, err)
+		first := checkBinary(p, opts.ForbiddenRoots)
+		if first == nil {
+			res.Paths[t] = p
 			continue
 		}
-		res.Paths[t] = p
+		// La primera coincidencia está dentro de una raíz: se prueban las
+		// siguientes entradas (absolutas) del PATH.
+		if alt := searchPath(look, string(t), pathVar, opts.ForbiddenRoots); alt != "" {
+			res.Paths[t] = alt
+			continue
+		}
+		res.Problems[t] = fmt.Errorf("%w: %s: %v", ErrUnsafeBinary, t, first)
 	}
 	return res
+}
+
+func searchPath(look func(string) (string, error), name, pathVar string, roots []string) string {
+	for _, dir := range filepath.SplitList(pathVar) {
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		p, err := look(filepath.Join(dir, name))
+		if err != nil || checkBinary(p, roots) != nil {
+			continue
+		}
+		return p
+	}
+	return ""
 }
 
 func checkBinary(p string, roots []string) error {
 	if !filepath.IsAbs(p) {
 		return errors.New("path is not absolute")
 	}
-	candidates := []string{filepath.Clean(p)}
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		candidates = append(candidates, real)
-	}
-	for _, root := range roots {
-		rs := []string{filepath.Clean(root)}
-		if real, err := filepath.EvalSymlinks(root); err == nil {
-			rs = append(rs, real)
-		}
-		for _, r := range rs {
-			for _, c := range candidates {
-				if within(c, r) {
-					return fmt.Errorf("binary lies inside scanned root %q", filepath.Base(r))
-				}
-			}
-		}
+	if insideAny(p, roots) {
+		return errors.New("binary lies inside a scanned root")
 	}
 	return nil
 }

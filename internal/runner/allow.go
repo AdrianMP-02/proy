@@ -38,6 +38,21 @@ func Validate(req Request) error {
 
 const endOfOptions = "--end-of-options"
 
+// Formatos EXACTOS permitidos para log y for-each-ref. Cualquier otro (en
+// particular los %G*, que invocan gpg) se rechaza.
+const (
+	LogFormatSHA    = "--format=%H"
+	LogFormatCommit = "--format=%H%x1f%cI"
+	LogFormatShort  = "--format=%h%x1f%cI"
+	RefFormatName   = "--format=%(refname)"
+	RefFormatBranch = "--format=%(refname)%1f%(objectname)%1f%(upstream)%1f%(upstream:track)"
+)
+
+var (
+	logFormats = map[string]bool{LogFormatSHA: true, LogFormatCommit: true, LogFormatShort: true}
+	refFormats = map[string]bool{RefFormatName: true, RefFormatBranch: true}
+)
+
 var (
 	// Ref permitida en rev-list/log/merge-base/rev-parse: refs completas, HEAD
 	// o SHA, y rangos a..b / a...b entre ellas (T12).
@@ -174,12 +189,12 @@ func validateGit(args []string) error {
 			return deny("status requires exactly --porcelain=v2 --branch --ignore-submodules=all")
 		}
 	case "for-each-ref":
-		p, err := parseArgs(rest, func(a string) bool { return strings.HasPrefix(a, "--format=") })
+		p, err := parseArgs(rest, func(a string) bool { return refFormats[a] })
 		if err != nil {
 			return err
 		}
 		if len(p.flags) != 1 || len(p.positionals) == 0 {
-			return deny("for-each-ref requires one --format= and ref patterns")
+			return deny("for-each-ref requires one allowed --format= and ref patterns")
 		}
 		for _, a := range p.positionals {
 			if a != "refs/heads/" && a != "refs/remotes/" {
@@ -215,11 +230,11 @@ func validateGit(args []string) error {
 		}
 		return requireRefs(p, 2, 2)
 	case "log":
-		p, err := parseArgs(rest, func(a string) bool { return a == "-1" || a == endOfOptions || strings.HasPrefix(a, "--format=") })
+		p, err := parseArgs(rest, func(a string) bool { return a == "-1" || a == endOfOptions || logFormats[a] })
 		if err != nil {
 			return err
 		}
-		if !p.has("-1") || !p.hasPrefix("--format=") {
+		if !p.has("-1") || !p.hasPrefix("--format=") || len(p.flags) != 2 {
 			return deny("log requires -1 and --format=")
 		}
 		return requireRefs(p, 0, 1)

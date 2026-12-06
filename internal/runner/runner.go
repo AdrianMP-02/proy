@@ -38,6 +38,8 @@ type Options struct {
 	// Timeout por hijo (0 = DefaultTimeout), WaitDelay (0 = DefaultWaitDelay).
 	Timeout   time.Duration
 	WaitDelay time.Duration
+	// ForbiddenRoots: raíces y repos escaneados; se quitan del PATH de los hijos.
+	ForbiddenRoots []string
 	// Límites de salida (0 = por defecto).
 	MaxStdout int64
 	MaxStderr int64
@@ -47,8 +49,15 @@ type Options struct {
 type Real struct {
 	opts Options
 
-	mu      sync.Mutex
-	filters map[string][]ConfigPair
+	mu      sync.Mutex // protege solo el mapa, nunca una ejecución
+	filters map[string]*filterEntry
+}
+
+// filterEntry serializa la enumeración por directorio sin bloquear el resto.
+type filterEntry struct {
+	mu    sync.Mutex
+	done  bool
+	pairs []ConfigPair
 }
 
 // New crea un Real.
@@ -68,7 +77,7 @@ func New(opts Options) *Real {
 	if opts.MaxStderr <= 0 {
 		opts.MaxStderr = MaxStderr
 	}
-	return &Real{opts: opts, filters: map[string][]ConfigPair{}}
+	return &Real{opts: opts, filters: map[string]*filterEntry{}}
 }
 
 // Run valida, construye el entorno y ejecuta el hijo.
@@ -86,6 +95,10 @@ func (r *Real) Run(ctx context.Context, req Request) (Result, error) {
 	return r.exec(ctx, req, extra)
 }
 
+// falseCmd es absoluto a propósito: el valor neutralizado no debe resolverse
+// por PATH (un `false` plantado en el repo no puede secuestrarlo).
+const falseCmd = "/bin/false"
+
 // filterRegexp enumera los drivers filter.* del repo (T02.2).
 const filterRegexp = `^filter\..*\.(clean|smudge|process)$`
 
@@ -93,9 +106,17 @@ const filterRegexp = `^filter\..*\.(clean|smudge|process)$`
 // ámbito local o worktree y devuelve las claves que los neutralizan.
 func (r *Real) filterOverrides(ctx context.Context, dir string) ([]ConfigPair, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if p, ok := r.filters[dir]; ok {
-		return p, nil
+	e, ok := r.filters[dir]
+	if !ok {
+		e = &filterEntry{}
+		r.filters[dir] = e
+	}
+	r.mu.Unlock()
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.done {
+		return e.pairs, nil
 	}
 	res, err := r.exec(ctx, Request{Tool: Git, Dir: dir, Args: []string{"config", "--show-scope", "--get-regexp", "-z", filterRegexp}}, nil)
 	if err != nil {
@@ -104,9 +125,8 @@ func (r *Real) filterOverrides(ctx context.Context, dir string) ([]ConfigPair, e
 	if res.ExitCode != 0 && res.ExitCode != 1 { // 1 = sin coincidencias
 		return nil, fmt.Errorf("enumerating filter drivers: git exited %d: %s", res.ExitCode, res.SafeStderr())
 	}
-	pairs := FilterOverridesFromConfig(res.Stdout)
-	r.filters[dir] = pairs
-	return pairs, nil
+	e.pairs, e.done = FilterOverridesFromConfig(res.Stdout), true
+	return e.pairs, nil
 }
 
 // FilterOverridesFromConfig interpreta la salida de
@@ -136,7 +156,11 @@ func FilterOverridesFromConfig(out []byte) []ConfigPair {
 		}
 		seen[name] = true
 		for _, v := range []string{"clean", "smudge", "process", "required"} {
-			pairs = append(pairs, ConfigPair{"filter." + name + "." + v, "false"})
+			val := falseCmd
+			if v == "required" { // booleano
+				val = "false"
+			}
+			pairs = append(pairs, ConfigPair{"filter." + name + "." + v, val})
 		}
 	}
 	return pairs
@@ -176,7 +200,16 @@ func (r *Real) exec(parent context.Context, req Request, extra []ConfigPair) (Re
 
 	cmd := exec.CommandContext(ctx, bin, args...) //nolint:gosec // binario resuelto por Resolve y args validados por la lista blanca
 	cmd.Dir = req.Dir
-	cmd.Env = BuildEnv(req.Tool, r.opts.Environ(), extra)
+	if req.Tool == GH {
+		// T03: gh nunca corre dentro de un repo: directorio neutral 0700 por ejecución.
+		neutral, err := os.MkdirTemp("", "proy-gh-")
+		if err != nil {
+			return Result{}, fmt.Errorf("creating neutral directory: %w", err)
+		}
+		defer func() { _ = os.RemoveAll(neutral) }()
+		cmd.Dir = neutral
+	}
+	cmd.Env = BuildEnv(req.Tool, r.opts.Environ(), extra, r.opts.ForbiddenRoots)
 	cmd.WaitDelay = r.opts.WaitDelay
 	configureProc(cmd)
 	stdout := &limitWriter{max: r.opts.MaxStdout, cancel: cancel}

@@ -93,7 +93,7 @@ func TestEnvGitHasNoGHToken(t *testing.T) {
 			t.Errorf("git hereda %s", k)
 		}
 	}
-	if e["GIT_CONFIG_COUNT"] != "7" || e["GIT_CONFIG_KEY_0"] != "core.fsmonitor" || e["GIT_CONFIG_VALUE_1"] != "/dev/null" {
+	if e["GIT_CONFIG_COUNT"] != "17" || e["GIT_CONFIG_KEY_0"] != "core.fsmonitor" || e["GIT_CONFIG_VALUE_1"] != "/dev/null" {
 		t.Errorf("config endurecida ausente: %v", e)
 	}
 	if e["GIT_CONFIG_NOSYSTEM"] != "1" || e["GIT_OPTIONAL_LOCKS"] != "0" || e["GIT_TERMINAL_PROMPT"] != "0" {
@@ -106,7 +106,7 @@ func TestEnvGH(t *testing.T) {
 	for k, want := range map[string]string{
 		"GH_TOKEN": "ghsecret", "GH_HOST": "github.com", "XDG_CONFIG_HOME": "/x",
 		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/b", "GH_PROMPT_DISABLED": "1", "GH_PAGER": "cat", "GH_NO_UPDATE_NOTIFIER": "1",
-		"GIT_CONFIG_COUNT": "7",
+		"GIT_CONFIG_COUNT": "17",
 	} {
 		if e[k] != want {
 			t.Errorf("%s = %q, quiero %q", k, e[k], want)
@@ -132,14 +132,14 @@ func TestEnvOSVandUVBaseOnly(t *testing.T) {
 }
 
 func TestBuildEnvLastValueWinsAndCleanPath(t *testing.T) {
-	e := runner.BuildEnv(runner.OSV, []string{"HOME=/a", "HOME=/b", "PATH=."}, nil)
+	e := runner.BuildEnv(runner.OSV, []string{"HOME=/a", "HOME=/b", "PATH=."}, nil, nil)
 	if e[0] != "PATH=/usr/bin:/bin" {
 		t.Errorf("PATH vacío debe tener valor seguro: %v", e)
 	}
 	if !contains(e, "HOME=/b") {
 		t.Errorf("%v", e)
 	}
-	if got := runner.CleanPath("/a:./b:/c::"); got != "/a:/c" {
+	if got := runner.CleanPath("/a:./b:/c::", nil); got != "/a:/c" {
 		t.Errorf("CleanPath = %q", got)
 	}
 }
@@ -208,10 +208,16 @@ while :; do :; done`)
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("tardó %s", d)
 	}
-	b, _ := os.ReadFile(pidfile) //nolint:gosec // fichero del test
-	pid := strings.TrimSpace(string(b))
+	var pid string
+	for i := 0; i < 40 && pid == ""; i++ {
+		b, _ := os.ReadFile(pidfile) //nolint:gosec // fichero del test
+		pid = strings.TrimSpace(string(b))
+		if pid == "" {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
 	if pid == "" {
-		t.Skip("el nieto no llegó a arrancar")
+		t.Fatal("el nieto no llegó a escribir su pid: la prueba no es concluyente")
 	}
 	time.Sleep(200 * time.Millisecond)
 	if err := exec.Command("kill", "-0", pid).Run(); err == nil { //nolint:gosec // pid propio
@@ -311,5 +317,84 @@ func TestResolveRelativePathRejected(t *testing.T) {
 	}
 	if got := runner.Resolve(runner.ResolveOptions{LookPath: func(string) (string, error) { return "", exec.ErrNotFound }}); len(got.Problems) != len(runner.AllTools) {
 		t.Errorf("sin Tools debe intentar todas: %v", got.Problems)
+	}
+}
+
+func TestCleanPathDropsForbiddenRoots(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, "repo", "bin")
+	if err := os.MkdirAll(inside, 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(inside, link); err != nil {
+		t.Fatal(err)
+	}
+	got := runner.CleanPath(strings.Join([]string{inside, "/usr/bin", link, "/bin"}, ":"), []string{root})
+	if got != "/usr/bin:/bin" {
+		t.Errorf("CleanPath = %q", got)
+	}
+	e := runner.BuildEnv(runner.Git, []string{"PATH=" + inside + ":/usr/bin"}, nil, []string{root})
+	if e[0] != "PATH=/usr/bin" {
+		t.Errorf("BuildEnv no quita la raíz: %v", e[0])
+	}
+}
+
+// BAJO-1: si la primera coincidencia está dentro de una raíz, se prueban las siguientes.
+func TestResolveFallsBackToLaterPathEntry(t *testing.T) {
+	root := t.TempDir()
+	bad := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bad, 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	script(t, bad, "gh", "echo evil")
+	good := t.TempDir()
+	want := script(t, good, "gh", "echo good")
+	pathVar := bad + string(os.PathListSeparator) + "relative" + string(os.PathListSeparator) + good
+	t.Setenv("PATH", pathVar)
+	res := runner.Resolve(runner.ResolveOptions{Tools: []runner.Tool{runner.GH}, ForbiddenRoots: []string{root}})
+	if res.Paths[runner.GH] != want {
+		t.Fatalf("esperaba %s, obtuve %q (%v)", want, res.Paths[runner.GH], res.Problems)
+	}
+}
+
+// T03/BAJO-5: gh corre en un directorio neutral, no en req.Dir, y se borra después.
+func TestGHRunsInNeutralDir(t *testing.T) {
+	repo := t.TempDir()
+	bin := script(t, t.TempDir(), "gh", "pwd; echo GCC=$GIT_CONFIG_COUNT")
+	r := runner.New(runner.Options{Binaries: map[runner.Tool]string{runner.GH: bin}})
+	res, err := r.Run(context.Background(), runner.Request{Tool: runner.GH, Dir: repo, Args: []string{"api", "-i", "user"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(res.Stdout)), "\n")
+	cwd := lines[0]
+	realRepo, _ := filepath.EvalSymlinks(repo)
+	if cwd == repo || cwd == realRepo || !strings.Contains(cwd, "proy-gh-") {
+		t.Errorf("gh no corrió en un directorio neutral: %s", cwd)
+	}
+	if _, err := os.Stat(cwd); err == nil {
+		t.Errorf("el directorio neutral no se borró: %s", cwd)
+	}
+	if lines[1] != "GCC=17" {
+		t.Errorf("gh sin config endurecida: %s", lines[1])
+	}
+}
+
+func TestFilterEnumerationConcurrentDirs(t *testing.T) {
+	r := realGit(t)
+	dirs := []string{newRepo(t), newRepo(t), newRepo(t)}
+	done := make(chan struct{}, len(dirs)*2)
+	for _, d := range append(dirs, dirs...) {
+		go func() {
+			res, err := r.Run(context.Background(), runner.Request{Tool: runner.Git, Dir: d, Args: []string{"stash", "list"}})
+			if err != nil || res.ExitCode != 0 {
+				t.Errorf("%v %d", err, res.ExitCode)
+			}
+			done <- struct{}{}
+		}()
+	}
+	for range len(dirs) * 2 {
+		<-done
 	}
 }

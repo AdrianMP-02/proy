@@ -20,6 +20,19 @@ func hardenedGitConfig() []ConfigPair {
 		{"protocol.ext.allow", "never"},
 		{"diff.external", ""},
 		{"status.submoduleSummary", "false"},
+		// Firma: log y stash list invocan gpg si log.showSignature=true y el
+		// commit lleva gpgsig; los programas del repo ejecutarían código.
+		{"log.showSignature", "false"},
+		{"gpg.program", "/dev/null"},
+		{"gpg.openpgp.program", "/dev/null"},
+		{"gpg.ssh.program", "/dev/null"},
+		{"gpg.x509.program", "/dev/null"},
+		// Otros ejecutores de programas por config, neutralizados por defensa en profundidad.
+		{"credential.helper", ""},
+		{"core.alternateRefsCommand", ""},
+		{"core.editor", "false"},
+		{"sequence.editor", "false"},
+		{"core.askPass", ""},
 	}
 }
 
@@ -36,11 +49,13 @@ var (
 	}
 )
 
-// CleanPath elimina de un PATH las entradas vacías, "." y relativas (T09).
-func CleanPath(path string) string {
+// CleanPath elimina de un PATH las entradas vacías, ".", relativas y las que
+// caen dentro de las raíces o repos escaneados (T09, MEDIO-2): un binario
+// plantado en un repo no puede ganar la búsqueda de ningún hijo.
+func CleanPath(path string, forbidden []string) string {
 	var keep []string
 	for _, e := range filepath.SplitList(path) {
-		if e == "" || e == "." || !filepath.IsAbs(e) {
+		if e == "" || e == "." || !filepath.IsAbs(e) || insideAny(e, forbidden) {
 			continue
 		}
 		keep = append(keep, e)
@@ -49,6 +64,28 @@ func CleanPath(path string) string {
 		return "/usr/bin:/bin"
 	}
 	return strings.Join(keep, string(filepath.ListSeparator))
+}
+
+// insideAny indica si p (o su destino real) está dentro de alguna raíz.
+func insideAny(p string, roots []string) bool {
+	cands := []string{filepath.Clean(p)}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		cands = append(cands, real)
+	}
+	for _, root := range roots {
+		rs := []string{filepath.Clean(root)}
+		if real, err := filepath.EvalSymlinks(root); err == nil {
+			rs = append(rs, real)
+		}
+		for _, r := range rs {
+			for _, c := range cands {
+				if within(c, r) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func lookupEnv(environ []string, key string) (string, bool) {
@@ -65,10 +102,10 @@ func lookupEnv(environ []string, key string) (string, bool) {
 // usan todas las ejecuciones, incluida la comprobación de versión de git y la
 // enumeración de drivers filter.*. No hereda nada que no esté en la lista
 // blanca. extraGit son claves de config de git adicionales (drivers filter.*).
-func BuildEnv(tool Tool, environ []string, extraGit []ConfigPair) []string {
+func BuildEnv(tool Tool, environ []string, extraGit []ConfigPair, forbiddenRoots []string) []string {
 	var env []string
 	path, _ := lookupEnv(environ, "PATH")
-	env = append(env, "PATH="+CleanPath(path))
+	env = append(env, "PATH="+CleanPath(path, forbiddenRoots))
 	copyVars := func(names []string) {
 		for _, n := range names {
 			if v, ok := lookupEnv(environ, n); ok {

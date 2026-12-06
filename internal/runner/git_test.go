@@ -17,7 +17,7 @@ func realGit(t *testing.T) *runner.Real {
 	t.Helper()
 	path, err := exec.LookPath("git")
 	if err != nil {
-		t.Skip("git no disponible")
+		inconclusive(t, "git no disponible")
 	}
 	return runner.New(runner.Options{Binaries: map[runner.Tool]string{runner.Git: path}})
 }
@@ -89,10 +89,10 @@ func TestRealGitVersionAndReadOnlyCommands(t *testing.T) {
 		{"rev-parse", "--show-toplevel"},
 		{"rev-parse", "--verify", "--abbrev-ref", "--end-of-options", "HEAD"},
 		{"rev-parse", "--verify", "--end-of-options", "refs/heads/main"},
-		{"for-each-ref", "--format=%(refname)", "refs/heads/", "refs/remotes/"},
+		{"for-each-ref", runner.RefFormatName, "refs/heads/", "refs/remotes/"},
 		{"rev-list", "--count", "--left-right", "--end-of-options", "refs/heads/main...refs/heads/main"},
 		{"merge-base", "--is-ancestor", "--end-of-options", "refs/heads/main", "refs/heads/main"},
-		{"log", "-1", "--format=%H", "--end-of-options", "refs/heads/main"},
+		{"log", "-1", runner.LogFormatSHA, "--end-of-options", "refs/heads/main"},
 		{"stash", "list"},
 		{"config", "--get", "core.bare"},
 	}
@@ -124,7 +124,7 @@ func TestSentinelFsmonitorNotExecuted(t *testing.T) {
 
 	gitCmd(t, dir, "status") // control: sin endurecer se ejecuta
 	if _, err := os.Stat(sentinel); err != nil {
-		t.Skip("este git no ejecutó el centinela de control; la prueba no es concluyente")
+		inconclusive(t, "este git no ejecutó el centinela de control; la prueba no es concluyente")
 	}
 	_ = os.Remove(sentinel)
 	status(t, r, dir)
@@ -153,7 +153,7 @@ func TestSentinelFilterDriverNotExecuted(t *testing.T) {
 	touchOld(t, dir)
 	gitCmd(t, dir, "status", "--porcelain") // control
 	if _, err := os.Stat(sentinel); err != nil {
-		t.Skip("este git no ejecutó el centinela de control; la prueba no es concluyente")
+		inconclusive(t, "este git no ejecutó el centinela de control; la prueba no es concluyente")
 	}
 	_ = os.Remove(sentinel)
 	touchOld(t, dir)
@@ -176,7 +176,7 @@ func TestSentinelPagerAndSSH(t *testing.T) {
 	gitCmd(t, dir, "config", "core.hooksPath", filepath.Dir(cmd))
 	if _, err := r.Run(context.Background(), runner.Request{
 		Tool: runner.Git, Dir: dir,
-		Args: []string{"log", "-1", "--format=%H", "--end-of-options", "refs/heads/main"},
+		Args: []string{"log", "-1", runner.LogFormatSHA, "--end-of-options", "refs/heads/main"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -224,8 +224,12 @@ func TestFilterOverridesFromConfig(t *testing.T) {
 		"filter.x.clean", "filter.x.smudge", "filter.x.process", "filter.x.required",
 		"filter.my f.clean", "filter.my f.required", "filter.a.b.process",
 	} {
-		if keys[want] != "false" {
-			t.Errorf("falta %s=false", want)
+		exp := "/bin/false"
+		if strings.HasSuffix(want, ".required") {
+			exp = "false"
+		}
+		if keys[want] != exp {
+			t.Errorf("falta %s=%s (tiene %q)", want, exp, keys[want])
 		}
 	}
 	for k := range keys {
@@ -303,5 +307,104 @@ func TestFake(t *testing.T) {
 	}
 	if c := f.Calls(); len(c) != 3 || c[0].Dir != "/r" {
 		t.Errorf("calls = %+v", c)
+	}
+}
+
+// inconclusive: un control que no dispara el centinela no debe pasar en silencio
+// en CI (variable CI definida): ahí es un fallo.
+func inconclusive(t *testing.T, msg string) {
+	t.Helper()
+	if os.Getenv("CI") != "" {
+		t.Fatal(msg)
+	}
+	t.Skip(msg)
+}
+
+func gitCmdIn(t *testing.T, dir, stdin string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...) //nolint:gosec // fixtures de test
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(stdin)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// ALTO-1: gpg.program + log.showSignature ejecutaban código del repo con
+// `log -1` y `stash list` sobre un commit con cabecera gpgsig.
+func TestSentinelGpgProgramNotExecuted(t *testing.T) {
+	r := realGit(t)
+	dir := newRepo(t)
+	sentinel := filepath.Join(t.TempDir(), "gpg-ran")
+	gpg := script(t, t.TempDir(), "gpg.sh", "touch "+sentinel+"; exit 1")
+	tree := gitCmd(t, dir, "rev-parse", "HEAD^{tree}")
+	parent := gitCmd(t, dir, "rev-parse", "HEAD")
+	raw := "tree " + strings.TrimSpace(tree) + "\nparent " + strings.TrimSpace(parent) +
+		"\nauthor t <t@e> 1700000000 +0000\ncommitter t <t@e> 1700000000 +0000\n" +
+		"gpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----\n\nsigned\n"
+	sha := gitCmdIn(t, dir, raw, "hash-object", "-t", "commit", "-w", "--stdin")
+	gitCmd(t, dir, "update-ref", "refs/heads/main", sha)
+	gitCmd(t, dir, "update-ref", "--create-reflog", "-m", "x", "refs/stash", sha)
+	gitCmd(t, dir, "config", "log.showSignature", "true")
+	for _, k := range []string{"gpg.program", "gpg.openpgp.program", "gpg.ssh.program", "gpg.x509.program"} {
+		gitCmd(t, dir, "config", k, gpg)
+	}
+
+	gitCmd(t, dir, "log", "-1", "--format=%H") // control sin endurecer
+	if _, err := os.Stat(sentinel); err != nil {
+		inconclusive(t, "este git no ejecutó gpg.program en el control")
+		return
+	}
+	for _, args := range [][]string{
+		{"log", "-1", runner.LogFormatSHA, "--end-of-options", "refs/heads/main"},
+		{"log", "-1", runner.LogFormatCommit},
+		{"stash", "list"},
+	} {
+		_ = os.Remove(sentinel)
+		if _, err := r.Run(context.Background(), runner.Request{Tool: runner.Git, Dir: dir, Args: args}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(sentinel); err == nil {
+			t.Fatalf("gpg.program del repo se ejecutó con git %v", args)
+		}
+	}
+}
+
+// MEDIO-2: el valor neutralizado del filtro no puede secuestrarse por PATH,
+// aunque el PATH de proy contenga un directorio del repo con un `false` falso.
+func TestFilterNeutralizationNotHijackedByPATH(t *testing.T) {
+	path, err := exec.LookPath("git")
+	if err != nil {
+		inconclusive(t, "git no disponible")
+	}
+	dir := newRepo(t)
+	sentinel := filepath.Join(t.TempDir(), "hijacked")
+	script(t, dir, "false", "touch "+sentinel+"; exit 1")
+	clean := script(t, t.TempDir(), "clean.sh", "cat")
+	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("*.txt filter=x\n"), 0o644); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	gitCmd(t, dir, "config", "filter.x.clean", clean)
+	gitCmd(t, dir, "config", "filter.x.smudge", clean)
+	gitCmd(t, dir, "add", ".gitattributes")
+	gitCmd(t, dir, "commit", "-q", "-m", "attrs")
+	touchOld(t, dir)
+
+	// Caso 1: el repo es raíz escaneada -> se quita del PATH.
+	// Caso 2: aun sin quitarlo, el valor es absoluto y no pasa por PATH.
+	for _, forbidden := range [][]string{{dir}, nil} {
+		r := runner.New(runner.Options{
+			Binaries:       map[runner.Tool]string{runner.Git: path},
+			ForbiddenRoots: forbidden,
+			Environ:        func() []string { return []string{"PATH=" + dir + ":/usr/bin:/bin", "HOME=/nonexistent"} },
+		})
+		touchOld(t, dir)
+		status(t, r, dir)
+		if _, err := os.Stat(sentinel); err == nil {
+			t.Fatalf("el filtro neutralizado se resolvió por PATH (forbidden=%v)", forbidden)
+		}
 	}
 }
