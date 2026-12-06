@@ -80,13 +80,17 @@ type depsAggregate struct {
 	ran, skipped, errored   int
 	skipReasons, errReasons []string
 	findings                []report.Finding
-	note                    string // se antepone al motivo de un check que se ejecutó
+	note                    string   // se antepone al motivo de un check que se ejecutó
+	notes                   []string // avisos de lo no evaluado en repos que sí se comprobaron
 }
 
 func (a *depsAggregate) add(check string, r *RepoEnv, res deps.Result) {
 	switch res.Status {
 	case deps.StatusRan:
 		a.ran++
+		for _, n := range res.Notes {
+			a.notes = appendUnique(a.notes, n)
+		}
 		for _, f := range res.Findings {
 			repo := r.Repo.Path
 			a.findings = append(a.findings, newFinding(check, r.Canonical, &repo, f.Subject, f.Severity, f.Message, f.Evidence, nil))
@@ -115,6 +119,7 @@ func (a *depsAggregate) outcome() Outcome {
 		if a.note != "" {
 			parts = append(parts, a.note)
 		}
+		parts = append(parts, a.notes...)
 		if a.skipped > 0 {
 			parts = append(parts, fmt.Sprintf("skipped in %d case(s): %s", a.skipped, strings.Join(a.skipReasons, "; ")))
 		}

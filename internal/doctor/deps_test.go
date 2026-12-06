@@ -72,14 +72,14 @@ func TestDepsEndToEnd(t *testing.T) {
 	if scanned != 1 {
 		t.Errorf("osv ejecutado %d veces", scanned)
 	}
-	left := find(t, res, doctor.CheckOutdated, "left-pad")
+	left := find(t, res, doctor.CheckOutdated, "npm:left-pad")
 	if left.Severity != "low" || left.Evidence["current"] != "1.0.0" || left.Repo == nil || *left.Repo != dir || left.FixHint != nil {
 		t.Errorf("%+v", left)
 	}
-	if left.ID != doctor.FindingID(doctor.CheckOutdated, dir, "left-pad") {
+	if left.ID != doctor.FindingID(doctor.CheckOutdated, dir, "npm:left-pad") {
 		t.Errorf("id %s", left.ID)
 	}
-	v := find(t, res, doctor.CheckVulnerable, "vite@6.0.1 GHSA-aaaa")
+	v := find(t, res, doctor.CheckVulnerable, "vite@6.0.1 GHSA-aaaa [package-lock.json]")
 	if v.Severity != "high" || fmt.Sprint(v.Evidence["fixed_in"]) != "[6.0.9]" {
 		t.Errorf("%+v", v)
 	}
@@ -119,7 +119,9 @@ func TestDepsPrivateRepoNeedsAllow(t *testing.T) {
 		"internal":      {&fakeGH{Vis: "INTERNAL"}, nil, "", "skipped", 0},
 		"gh fails":      {&fakeGH{}, nil, "", "skipped", 0},
 		"private+allow": {&fakeGH{Vis: "PRIVATE"}, func(string) bool { return true }, "", "ran", 1},
-		"online":        {&fakeGH{Vis: "PRIVATE"}, nil, "online", "ran", 1},
+		"online":        {&fakeGH{Vis: "PRIVATE"}, nil, "online", "skipped", 0},
+		"online+allow":  {&fakeGH{Vis: "PRIVATE"}, func(string) bool { return true }, "online", "ran", 1},
+		"online public": {&fakeGH{Vis: "PUBLIC"}, nil, "online", "ran", 1},
 		"offline mode":  {&fakeGH{Vis: "PRIVATE"}, nil, "offline", "ran", 1},
 		"off":           {&fakeGH{Vis: "PUBLIC"}, nil, "off", "skipped", 0},
 	} {
@@ -296,7 +298,7 @@ func TestDepsPythonTrustAndMissingVenv(t *testing.T) {
 	if c := checkRun(t, res, doctor.CheckOutdated); c.Status != "ran" || uvCalls != 1 {
 		t.Errorf("%+v (%s) uv=%d", c, reasonOf(c), uvCalls)
 	}
-	if f := find(t, res, doctor.CheckOutdated, "requests"); f.Severity != "low" || f.Evidence["ecosystem"] != "python" {
+	if f := find(t, res, doctor.CheckOutdated, "pypi:requests"); f.Severity != "low" || f.Evidence["ecosystem"] != "python" {
 		t.Errorf("%+v", f)
 	}
 }

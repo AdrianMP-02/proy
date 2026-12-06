@@ -18,8 +18,8 @@ exec sh -c 'cd repos/r && find . -path ./.git -prune -o -print | sort > ../../be
 exec proy doctor --config cfg.toml --json --root $WORK/repos
 jsonschema doctor stdout
 stdout '"check": "deps.outdated",\s+"status": "ran"'
-stdout '"subject": "left-pad"'
-stdout '"subject": "vite"'
+stdout '"subject": "npm:left-pad"'
+stdout '"subject": "npm:vite"'
 stdout '"severity": "low"'
 stdout '"current": "1.0.0"'
 stdout '"latest": "2.0.0"'
@@ -36,6 +36,8 @@ grep 'FILES: package-lock.json package.json $' bin/npm.log
 ! grep 'CWD: .*/repos' bin/npm.log
 grep 'CWD: .*/proy-npm-' bin/npm.log
 grep 'USERCONFIG: .*/cfg/user.npmrc' bin/npm.log
+# La caché de npm es temporal (nada en ~/.npm).
+grep 'CACHE: .*/proy-npm-.*/cache$' bin/npm.log
 ! exists SENTINEL-npmrc-seen
 ! exists SENTINEL-evil-in-package-json
 # Ningún centinela se ejecutó y el .npmrc hostil sigue intacto.
@@ -55,9 +57,23 @@ cmp index-before.txt index-after.txt
 
 # Un npm que falla da error (código 3), nunca «al día».
 exec sh -c 'echo broken > bin/npm.mode'
-! exec proy doctor --config cfg.toml --json --root $WORK/repos
+exec sh -c 'proy doctor --config cfg.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
 stdout '"check": "deps.outdated",\s+"status": "error"'
-! stdout '"subject": "vite"'
+! stdout '"subject": "npm:vite"'
+
+# Sin red, npm 12 sale con 1 y escribe {"error":{...}} en stdout: error, nunca «al día».
+exec sh -c 'echo neterr > bin/npm.mode'
+exec sh -c 'proy doctor --config cfg.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
+stdout '"check": "deps.outdated",\s+"status": "error",\s+"reason": "failed in 1 case\(s\): npm outdated failed \(ECONNREFUSED\)"'
+! stdout '"subject": "npm:vite"'
+
+# Un npm cuyo código de salida no cuadra con su salida (0 con paquetes): error.
+exec sh -c 'echo okzero > bin/npm.mode'
+exec sh -c 'proy doctor --config cfg.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
+stdout 'npm outdated exit code does not match its output'
 
 -- cfg.toml --
 [doctor]
@@ -78,11 +94,14 @@ d=$(dirname "$0")
   echo "CWD: $(pwd -P)"
   echo "FILES: $(ls -A | tr '\n' ' ')"
   echo "USERCONFIG: $NPM_CONFIG_USERCONFIG"
+  echo "CACHE: $NPM_CONFIG_CACHE"
 } >> "$d/npm.log"
 [ -e .npmrc ] && touch "$d/../SENTINEL-npmrc-seen"
 grep -q evil package.json && touch "$d/../SENTINEL-evil-in-package-json"
-[ -f "$d/npm.mode" ] && { echo "npm ERR! network" >&2; exit 1; }
+[ "$(cat "$d/npm.mode" 2>/dev/null)" = broken ] && { echo "npm ERR! network" >&2; exit 1; }
+[ "$(cat "$d/npm.mode" 2>/dev/null)" = neterr ] && { echo '{"error":{"code":"ECONNREFUSED","summary":"FetchError: request failed"}}'; exit 1; }
 cat "$d/npm.json"
+[ "$(cat "$d/npm.mode" 2>/dev/null)" = okzero ] && exit 0
 exit 1
 -- bin/npm.json --
 {"left-pad":{"wanted":"1.0.0","latest":"2.0.0","dependent":"app"},

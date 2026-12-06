@@ -90,6 +90,25 @@ type packageJSON struct {
 	Dependencies         map[string]string `json:"dependencies"`
 	DevDependencies      map[string]string `json:"devDependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies"`
+	Workspaces           any               `json:"workspaces"`
+}
+
+// Avisos fijos de lo que npm outdated no evalúa.
+const (
+	NoteWorkspaces  = "npm workspaces are not checked (root package only)"
+	NoteNonRegistry = "npm dependencies with non-registry specifiers (git, file, link, workspace, URL) are not checked"
+	NoteNoLockEntry = "npm dependencies without a version in package-lock.json are not checked"
+	NoteUnmatched   = "npm outdated entries matching no dependency of package.json are not checked"
+)
+
+func hasWorkspaces(w any) bool {
+	switch v := w.(type) {
+	case []any:
+		return len(v) > 0
+	case map[string]any:
+		return len(v) > 0
+	}
+	return false
 }
 
 // stagedPackageJSON construye el package.json que se copia al directorio
@@ -97,26 +116,37 @@ type packageJSON struct {
 // desarrollo y opcionales fundidas en `dependencies`. Sin node_modules, npm
 // outdated no informa de las devDependencies; fundirlas las cubre. Nada más del
 // original pasa a la copia (scripts, workspaces, overrides, publishConfig...).
-func stagedPackageJSON(raw []byte) (staged []byte, names []string, err error) {
+func stagedPackageJSON(raw []byte) (staged []byte, names []string, notes []string, err error) {
 	var p packageJSON
 	if err := json.Unmarshal(raw, &p); err != nil {
-		return nil, nil, errors.New("package.json is not valid JSON")
+		return nil, nil, nil, errors.New("package.json is not valid JSON")
+	}
+	if hasWorkspaces(p.Workspaces) {
+		notes = append(notes, NoteWorkspaces)
 	}
 	merged := map[string]string{}
+	skippedSpec := false
 	for _, set := range []map[string]string{p.Dependencies, p.DevDependencies, p.OptionalDependencies} {
 		for n, spec := range set {
-			if _, dup := merged[n]; dup || !npmNameRe.MatchString(n) || !registrySpec(spec) {
+			if _, dup := merged[n]; dup {
+				continue
+			}
+			if !npmNameRe.MatchString(n) || !registrySpec(spec) {
+				skippedSpec = true
 				continue
 			}
 			merged[n] = spec
 		}
+	}
+	if skippedSpec {
+		notes = append(notes, NoteNonRegistry)
 	}
 	for n := range merged {
 		names = append(names, n)
 	}
 	sort.Strings(names)
 	staged, err = json.Marshal(map[string]any{"name": "proy-outdated", "version": "1.0.0", "private": true, "dependencies": merged})
-	return staged, names, err
+	return staged, names, notes, err
 }
 
 type lockfile struct {
@@ -165,12 +195,12 @@ func (e *Engine) npmOutdated(ctx context.Context, fs *repoFS) Result {
 	if err := json.Unmarshal(lockRaw, &lock); err != nil {
 		return failed("package-lock.json is not valid JSON")
 	}
-	staged, names, err := stagedPackageJSON(pkgRaw)
+	staged, names, notes, err := stagedPackageJSON(pkgRaw)
 	if err != nil {
 		return failed(err.Error())
 	}
 	if len(names) == 0 {
-		return Result{Status: StatusRan}
+		return Result{Status: StatusRan, Notes: notes}
 	}
 	// H1: nunca en el repo; solo la copia, sin .npmrc.
 	res, err := e.opts.Runner.Run(ctx, runner.Request{
@@ -189,23 +219,38 @@ func (e *Engine) npmOutdated(ctx context.Context, fs *repoFS) Result {
 		return failed(fmt.Sprintf("npm outdated exited %d", res.ExitCode))
 	}
 	out, ok := parseNPMOutdated(res.Stdout)
-	if !ok {
+	switch {
+	case !ok:
 		return failed("npm outdated returned unexpected output")
+	case out.errCode != "":
+		// Sin red, npm sale con 1 y escribe {"error":{"code":...}} en stdout.
+		return failed("npm outdated failed (" + out.errCode + ")")
+	case (res.ExitCode == 0) != (len(out.entries) == 0):
+		// Coherencia: 0 con el mapa vacío, 1 con el mapa no vacío; nada más.
+		return failed("npm outdated exit code does not match its output")
 	}
 	want := map[string]bool{}
 	for _, n := range names {
 		want[n] = true
 	}
 	var findings []Finding
-	for _, name := range slices.Sorted(mapKeys(out)) {
+	noLock, unmatched := false, false
+	for _, key := range slices.Sorted(mapKeys(out.entries)) {
+		// Los alias salen como "alias:real@rango": se evalúan bajo el nombre del alias.
+		name := key
+		if alias, _, isAlias := strings.Cut(key, ":"); isAlias {
+			name = alias
+		}
 		if !want[name] {
-			continue // solo paquetes de la copia
+			unmatched = true
+			continue
 		}
 		cur, known := lock.current(name)
 		if !known || !versionRe.MatchString(cur) {
-			continue // sin versión instalada en el lockfile no hay comparación posible
+			noLock = true // sin versión instalada en el lockfile no hay comparación posible
+			continue
 		}
-		for _, ent := range out[name] {
+		for _, ent := range out.entries[key] {
 			if !versionRe.MatchString(ent.Latest) || (ent.Wanted != "" && !versionRe.MatchString(ent.Wanted)) {
 				continue // «git», «linked» o texto inesperado: no es una versión
 			}
@@ -214,7 +259,7 @@ func (e *Engine) npmOutdated(ctx context.Context, fs *repoFS) Result {
 				continue
 			}
 			findings = append(findings, Finding{
-				Subject:  name,
+				Subject:  "npm:" + name,
 				Severity: severityForUpdate(typ),
 				Message:  fmt.Sprintf("%s %s -> %s available", name, cur, ent.Latest),
 				Evidence: map[string]any{"ecosystem": "npm", "manifest": "package-lock.json", "current": cur, "wanted": ent.Wanted, "latest": ent.Latest, "update_type": typ},
@@ -222,7 +267,13 @@ func (e *Engine) npmOutdated(ctx context.Context, fs *repoFS) Result {
 			break // un finding por paquete
 		}
 	}
-	return Result{Status: StatusRan, Findings: findings}
+	if noLock {
+		notes = append(notes, NoteNoLockEntry)
+	}
+	if unmatched {
+		notes = append(notes, NoteUnmatched)
+	}
+	return Result{Status: StatusRan, Findings: findings, Notes: notes}
 }
 
 func mapKeys[V any](m map[string]V) func(yield func(string) bool) {
@@ -235,25 +286,47 @@ func mapKeys[V any](m map[string]V) func(yield func(string) bool) {
 	}
 }
 
-// parseNPMOutdated acepta {"pkg": {...}} y {"pkg": [{...}]} (workspaces). La
-// salida vacía no es «nada desactualizado»: es una salida inesperada.
-func parseNPMOutdated(b []byte) (map[string][]npmEntry, bool) {
+type npmOutput struct {
+	entries map[string][]npmEntry
+	errCode string // no vacío: npm escribió {"error":{...}} en stdout
+}
+
+var npmCodeRe = regexp.MustCompile(`^[A-Za-z0-9_]{1,40}$`)
+
+// parseNPMOutdated acepta {"pkg": {...}} y {"pkg": [{...}]} (workspaces). Una
+// clave «error» con un objeto con code o summary es un fallo de npm (código
+// filtrado por regex), no un paquete. La salida vacía no es «nada
+// desactualizado»: es una salida inesperada.
+func parseNPMOutdated(b []byte) (npmOutput, bool) {
 	var raw map[string]json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(b))
 	if err := dec.Decode(&raw); err != nil || raw == nil || dec.More() {
-		return nil, false
+		return npmOutput{}, false
 	}
-	out := make(map[string][]npmEntry, len(raw))
+	if e, ok := raw["error"]; ok {
+		var ne struct {
+			Code    string `json:"code"`
+			Summary string `json:"summary"`
+		}
+		if json.Unmarshal(e, &ne) == nil && (ne.Code != "" || ne.Summary != "") {
+			code := ne.Code
+			if !npmCodeRe.MatchString(code) {
+				code = "unknown"
+			}
+			return npmOutput{errCode: code}, true
+		}
+	}
+	out := npmOutput{entries: make(map[string][]npmEntry, len(raw))}
 	for name, v := range raw {
 		var one npmEntry
 		var many []npmEntry
 		switch {
 		case json.Unmarshal(v, &one) == nil:
-			out[name] = []npmEntry{one}
+			out.entries[name] = []npmEntry{one}
 		case json.Unmarshal(v, &many) == nil:
-			out[name] = many
+			out.entries[name] = many
 		default:
-			return nil, false
+			return npmOutput{}, false
 		}
 	}
 	return out, true
@@ -335,7 +408,7 @@ func (e *Engine) pythonOutdated(ctx context.Context, t Target, fs *repoFS) Resul
 			continue
 		}
 		findings = append(findings, Finding{
-			Subject:  p.Name,
+			Subject:  "pypi:" + p.Name,
 			Severity: severityForUpdate(typ),
 			Message:  fmt.Sprintf("%s %s -> %s available", p.Name, p.Version, p.LatestVersion),
 			Evidence: map[string]any{"ecosystem": "python", "manifest": manifest, "current": p.Version, "wanted": p.LatestVersion, "latest": p.LatestVersion, "update_type": typ},

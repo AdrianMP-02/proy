@@ -301,7 +301,7 @@ func goldenReport() report.DoctorReport {
 			Evidence: map[string]any{"pr_number": 38, "merged_at": "2026-12-01T12:00:00Z", "local_ahead_of_merge": false}, FixHint: hint,
 		},
 		{
-			ID: doctor.FindingID(doctor.CheckVulnerable, "/canon/web", "lodash@4.17.15 GHSA-35jh-r3h4-6jhm"), Check: doctor.CheckVulnerable, Severity: "high", Repo: &web, Subject: "lodash@4.17.15 GHSA-35jh-r3h4-6jhm",
+			ID: doctor.FindingID(doctor.CheckVulnerable, "/canon/web", "lodash@4.17.15 GHSA-35jh-r3h4-6jhm [package-lock.json]"), Check: doctor.CheckVulnerable, Severity: "high", Repo: &web, Subject: "lodash@4.17.15 GHSA-35jh-r3h4-6jhm [package-lock.json]",
 			Message: "lodash 4.17.15 is affected by GHSA-35jh-r3h4-6jhm",
 			Evidence: map[string]any{
 				"ecosystem": "npm", "manifest": "package-lock.json", "package": "lodash", "version": "4.17.15",
@@ -315,7 +315,7 @@ func goldenReport() report.DoctorReport {
 		},
 	}
 	r.Findings = append(r.Findings, report.Finding{
-		ID: doctor.FindingID(doctor.CheckOutdated, "/canon/web", "vite"), Check: doctor.CheckOutdated, Severity: "info", Repo: &web, Subject: "vite",
+		ID: doctor.FindingID(doctor.CheckOutdated, "/canon/web", "npm:vite"), Check: doctor.CheckOutdated, Severity: "info", Repo: &web, Subject: "npm:vite",
 		Message:  "vite 6.0.1 -> 6.0.7 available",
 		Evidence: map[string]any{"ecosystem": "npm", "manifest": "package-lock.json", "current": "6.0.1", "wanted": "6.0.7", "latest": "6.0.7", "update_type": "patch"},
 	})

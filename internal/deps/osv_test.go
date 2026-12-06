@@ -70,16 +70,16 @@ func TestOSVVulnerable(t *testing.T) {
 	for _, f := range r.Findings {
 		by[f.Subject] = f
 	}
-	high := by["lodash@4.17.15 GHSA-35jh-r3h4-6jhm"]
+	high := by["lodash@4.17.15 GHSA-35jh-r3h4-6jhm [package-lock.json]"]
 	if high.Severity != "high" || fmt.Sprint(high.Evidence["fixed_in"]) != "[4.17.21]" || fmt.Sprint(high.Evidence["advisory_ids"]) != "[GHSA-35jh-r3h4-6jhm]" ||
 		high.Evidence["ecosystem"] != "npm" || high.Evidence["manifest"] != "package-lock.json" || high.Evidence["package"] != "lodash" || high.Evidence["version"] != "4.17.15" {
 		t.Errorf("high: %+v", high)
 	}
-	if f := by["lodash@4.17.15 GHSA-crit"]; f.Severity != "critical" || fmt.Sprint(f.Evidence["fixed_in"]) != "[4.17.21 4.18.0]" {
+	if f := by["lodash@4.17.15 GHSA-crit [package-lock.json]"]; f.Severity != "critical" || fmt.Sprint(f.Evidence["fixed_in"]) != "[4.17.21 4.18.0]" {
 		t.Errorf("critical: %+v", f)
 	}
 	// sin max_severity: la etiqueta de la fuente (LOW), y si no hay, medium.
-	if f := by["lodash@4.17.15 GHSA-xxxx-yyyy-zzzz"]; f.Severity != "low" || fmt.Sprint(f.Evidence["fixed_in"]) != "[]" {
+	if f := by["lodash@4.17.15 GHSA-xxxx-yyyy-zzzz [package-lock.json]"]; f.Severity != "low" || fmt.Sprint(f.Evidence["fixed_in"]) != "[]" {
 		t.Errorf("low: %+v", f)
 	}
 
@@ -88,7 +88,10 @@ func TestOSVVulnerable(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("%d llamadas", len(calls))
 	}
-	want := "scan source --format json --no-resolve --config " + runner.OSVEmptyConfig + " -L " + filepath.Join(dir, "package-lock.json")
+	want := "scan source --format json --no-resolve --config " + runner.OSVEmptyConfig + " -L " + runner.OSVStageDir + "/package-lock.json"
+	if len(calls[0].Stage) != 1 || string(calls[0].Stage["package-lock.json"]) != "{}" {
+		t.Errorf("el lockfile debe ir como copia: %v", calls[0].Stage)
+	}
 	if joined(calls[0].Args) != want {
 		t.Errorf("args:\n%s\nquiero:\n%s", joined(calls[0].Args), want)
 	}
@@ -203,7 +206,10 @@ func TestOSVModesAndVisibility(t *testing.T) {
 		{"auto without visibility function", deps.Options{}, "skipped", deps.ReasonPrivateOSV, 0, false, false},
 		{"auto private allowed", deps.Options{Visibility: private, OSVAllowPrivate: allow}, "ran", "", 1, false, false},
 		{"auto private not allowed", deps.Options{Visibility: private, OSVAllowPrivate: func(string) bool { return false }}, "skipped", deps.ReasonPrivateOSV, 0, true, false},
-		{"online skips visibility", deps.Options{OSV: "online", Visibility: private}, "ran", "", 1, false, false},
+		{"online private still needs allow", deps.Options{OSV: "online", Visibility: private}, "skipped", deps.ReasonPrivateOSV, 0, true, false},
+		{"online unknown still needs allow", deps.Options{OSV: "online"}, "skipped", deps.ReasonPrivateOSV, 0, false, false},
+		{"online public", deps.Options{OSV: "online", Visibility: public}, "ran", "", 1, true, false},
+		{"online private allowed", deps.Options{OSV: "online", Visibility: private, OSVAllowPrivate: allow}, "ran", "", 1, false, false},
 		{"offline mode", deps.Options{OSV: "offline", Visibility: private}, "ran", "", 1, false, true},
 		{"off", deps.Options{OSV: "off", Visibility: public}, "skipped", deps.ReasonOSVOff, 0, false, false},
 	}
@@ -257,10 +263,13 @@ func TestOSVLockfilesOfEveryEcosystemAndNoRecursion(t *testing.T) {
 	for i, x := range a {
 		if x == "-L" {
 			got = append(got, filepath.Base(a[i+1]))
-			if filepath.Dir(a[i+1]) != dir {
-				t.Errorf("lockfile fuera de la raíz: %s", a[i+1])
+			if filepath.Dir(a[i+1]) != runner.OSVStageDir {
+				t.Errorf("el lockfile debe ser una copia, no la ruta del repo: %s", a[i+1])
 			}
 		}
+	}
+	if c := fr.scanCalls(runner.OSV)[0]; len(c.Stage) != 7 || strings.Contains(joined(c.Args), dir) {
+		t.Errorf("stage=%d args=%v", len(c.Stage), c.Args)
 	}
 	want := "package-lock.json pnpm-lock.yaml yarn.lock uv.lock poetry.lock gradle.lockfile pubspec.lock"
 	if strings.Join(got, " ") != want {
@@ -310,8 +319,34 @@ func TestOSVDuplicateAdvisoryInTwoLockfiles(t *testing.T) {
 	}
 	out := `{"results":[` + pkg("package-lock.json") + `,` + pkg("yarn.lock") + `]}`
 	r, _ := vulnerable(t, osvRunner(func(runner.Request) (runner.Result, error) { return ok(out, 1) }), deps.Options{Visibility: public}, dir)
-	if len(r.Findings) != 2 || r.Findings[0].Subject == r.Findings[1].Subject || !strings.Contains(r.Findings[0].Subject, "[package-lock.json]") {
+	if len(r.Findings) != 2 || r.Findings[0].Subject != "a@1.0.0 GHSA-1 [package-lock.json]" || r.Findings[1].Subject != "a@1.0.0 GHSA-1 [yarn.lock]" {
 		t.Errorf("%+v", r.Findings)
+	}
+}
+
+// El id del hallazgo es estable: id canónico (el primer GHSA-, si no el menor),
+// manifest siempre en el subject, y un mismo (paquete, versión, aviso) dos veces
+// en un lockfile es un solo hallazgo. Sin puntuación manda la etiqueta máxima.
+func TestOSVStableSubjectDedupeAndMaxLabel(t *testing.T) {
+	dir := lockRepo(t, nil)
+	out := fmt.Sprintf(`{"results":[{"source":{"path":"%s/package-lock.json"},"packages":[{"package":{"name":"a","version":"1.0.0","ecosystem":"npm"},
+	"groups":[{"ids":["OSV-2024-9","GHSA-zzzz","GHSA-aaaa","CVE-1"]},{"ids":["GHSA-aaaa","CVE-1","OSV-2024-9","GHSA-zzzz"]},{"ids":["OSV-5","OSV-1"]}],
+	"vulnerabilities":[{"id":"GHSA-zzzz","database_specific":{"severity":"LOW"}},{"id":"GHSA-aaaa","database_specific":{"severity":"CRITICAL"}},{"id":"CVE-1"},{"id":"OSV-2024-9","database_specific":{"severity":"MODERATE"}},
+	{"id":"OSV-5","database_specific":{"severity":"MODERATE"}},{"id":"OSV-1","database_specific":{"severity":"LOW"}}]}]}]}`, dir)
+	r, _ := vulnerable(t, osvRunner(func(runner.Request) (runner.Result, error) { return ok(out, 1) }), deps.Options{Visibility: public}, dir)
+	if len(r.Findings) != 2 {
+		t.Fatalf("%+v", r.Findings)
+	}
+	by := map[string]deps.Finding{}
+	for _, f := range r.Findings {
+		by[f.Subject] = f
+	}
+	g := by["a@1.0.0 GHSA-aaaa [package-lock.json]"]
+	if g.Severity != "critical" || fmt.Sprint(g.Evidence["advisory_ids"]) != "[CVE-1 GHSA-aaaa GHSA-zzzz OSV-2024-9]" {
+		t.Errorf("grupo GHSA: %+v", g)
+	}
+	if o := by["a@1.0.0 OSV-1 [package-lock.json]"]; o.Severity != "medium" { // máxima de {LOW, MODERATE}
+		t.Errorf("grupo OSV: %+v", o)
 	}
 }
 

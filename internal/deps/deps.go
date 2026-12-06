@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 
 	"github.com/AdrianMP-02/proy/internal/report"
 	"github.com/AdrianMP-02/proy/internal/runner"
@@ -69,6 +70,10 @@ type Result struct {
 	Status   string
 	Reason   string
 	Findings []Finding
+	// Notes avisan de lo que un check que SÍ se ejecutó no ha evaluado (workspaces,
+	// especificaciones que no son de registro...); doctor los añade al reason de
+	// checks_run. Nunca se descarta nada en silencio. Textos fijos, sin cifras.
+	Notes []string
 }
 
 // Target es un repo a comprobar.
@@ -186,16 +191,22 @@ func (f *repoFS) lstat(name string) (os.FileMode, bool) {
 	return fi.Mode(), true
 }
 
-// read lee un fichero regular (hasta max bytes; más = error).
+// read abre name con O_NONBLOCK (una FIFO puesta tras la comprobación no
+// bloquea), exige con fstat sobre el descriptor ABIERTO que es un fichero
+// regular y lo lee con un límite (más de max bytes = error).
 func (f *repoFS) read(name string, max int64) ([]byte, error) {
-	if f.kind(name) != kindRegular {
-		return nil, errors.New("not a regular file")
-	}
-	fh, err := f.root.Open(name)
+	fh, err := f.root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = fh.Close() }()
+	fi, err := fh.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
 	b, err := io.ReadAll(io.LimitReader(fh, max+1))
 	if err != nil {
 		return nil, err

@@ -100,11 +100,11 @@
       "fix_hint": "git branch -d -- 'feat/auth-0'"
     },
     {
-      "id": "aeb5c44a973f",
+      "id": "e9fa13e539fd",
       "check": "deps.vulnerable",
       "severity": "high",
       "repo": "~/code/web",
-      "subject": "lodash@4.17.15 GHSA-35jh-r3h4-6jhm",
+      "subject": "lodash@4.17.15 GHSA-35jh-r3h4-6jhm [package-lock.json]",
       "message": "lodash 4.17.15 is affected by GHSA-35jh-r3h4-6jhm",
       "evidence": {
         "advisory_ids": [
@@ -134,11 +134,11 @@
       "fix_hint": null
     },
     {
-      "id": "b636fa9c3f24",
+      "id": "c85f2e77e962",
       "check": "deps.outdated",
       "severity": "info",
       "repo": "~/code/web",
-      "subject": "vite",
+      "subject": "npm:vite",
       "message": "vite 6.0.1 -\u003e 6.0.7 available",
       "evidence": {
         "current": "6.0.1",

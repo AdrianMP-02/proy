@@ -40,7 +40,10 @@ func TestNPMOutdated(t *testing.T) {
 	}
 	got := map[string]deps.Finding{}
 	for _, f := range res[0][0].Findings {
-		got[f.Subject] = f
+		got[strings.TrimPrefix(f.Subject, "npm:")] = f
+		if !strings.HasPrefix(f.Subject, "npm:") {
+			t.Errorf("subject sin ecosistema: %s", f.Subject)
+		}
 	}
 	// lodash major (4 -> 4.18.1 es minor), vite patch, typescript major; @scope/pkg al día; gitdep y evil ignorados.
 	if len(got) != 3 {
@@ -124,7 +127,7 @@ func TestNPMOutdatedHostileNpmrcNeverCopied(t *testing.T) {
 
 func TestNPMOutdatedAllUpToDateAndWorkspaceArrays(t *testing.T) {
 	dir := mkRepo(t, map[string]string{"package.json": `{"dependencies":{"lodash":"^4.0.0"}}`, "package-lock.json": `{"lockfileVersion":3,"packages":{"node_modules/lodash":{"version":"4.18.1"}}}`})
-	res := deps.New(deps.Options{Runner: npmRunner(`{"lodash":[{"wanted":"4.18.1","latest":"4.18.1"}]}`, 0)}).Outdated(context.Background(), []deps.Target{target(dir)})
+	res := deps.New(deps.Options{Runner: npmRunner(`{"lodash":[{"wanted":"4.18.1","latest":"4.18.1"}]}`, 1)}).Outdated(context.Background(), []deps.Target{target(dir)})
 	if r := res[0][0]; r.Status != "ran" || len(r.Findings) != 0 {
 		t.Errorf("%+v", r)
 	}
@@ -289,7 +292,7 @@ func TestPythonOutdated(t *testing.T) {
 			if joined(c.Args) != want {
 				t.Errorf("args uv: %v", c.Args)
 			}
-			if len(r.Findings) != 2 || r.Findings[0].Subject != "idna" || r.Findings[1].Subject != "requests" {
+			if len(r.Findings) != 2 || r.Findings[0].Subject != "pypi:idna" || r.Findings[1].Subject != "pypi:requests" {
 				t.Fatalf("%+v", r.Findings)
 			}
 			if f := r.Findings[1]; f.Severity != "info" && f.Severity != "low" || f.Evidence["ecosystem"] != "python" || f.Evidence["manifest"] != "pyproject.toml" || f.Evidence["current"] != "2.25.0" || f.Evidence["latest"] != "2.34.2" {
@@ -357,5 +360,107 @@ func TestPythonAndNPMInOneRepo(t *testing.T) {
 	}
 	if res[0][0].Findings[0].Severity != "low" { // 1.0.0 -> 2.0.0 es major
 		t.Errorf("%+v", res[0][0].Findings[0])
+	}
+}
+
+func runOne(t *testing.T, files map[string]string, out string, code int) deps.Result {
+	t.Helper()
+	dir := mkRepo(t, files)
+	return deps.New(deps.Options{Runner: npmRunner(out, code)}).Outdated(context.Background(), []deps.Target{target(dir)})[0][0]
+}
+
+var simple = map[string]string{"package.json": `{"dependencies":{"a":"1.0.0"}}`, "package-lock.json": `{"packages":{"node_modules/a":{"version":"1.0.0"}}}`}
+
+// npm sin red sale con 1 y escribe {"error":{...}} en stdout: es un fallo, nunca «al día».
+func TestNPMOutdatedErrorObjectIsAFailure(t *testing.T) {
+	for name, out := range map[string]string{
+		"code+summary": `{"error":{"code":"ECONNREFUSED","summary":"FetchError: request to https://registry.npmjs.org/a failed","detail":"x"}}`,
+		"code only":    `{"error":{"code":"ENOTFOUND"}}`,
+		"summary only": `{"error":{"summary":"boom"}}`,
+		"hostile code": `{"error":{"code":"E\u001b[31m; rm -rf","summary":"x"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runOne(t, simple, out, 1)
+			if r.Status != "error" || !strings.HasPrefix(r.Reason, "npm outdated failed (") || len(r.Findings) != 0 {
+				t.Fatalf("%+v", r)
+			}
+			if strings.ContainsAny(r.Reason, "\x1b;") || strings.Contains(r.Reason, "registry.npmjs.org") {
+				t.Errorf("el motivo debe llevar solo el code filtrado: %q", r.Reason)
+			}
+		})
+	}
+	if r := runOne(t, simple, `{"error":{"code":"ECONNREFUSED"}}`, 1); r.Reason != "npm outdated failed (ECONNREFUSED)" {
+		t.Errorf("%q", r.Reason)
+	}
+	if r := runOne(t, simple, `{"error":{"code":"x y"}}`, 1); r.Reason != "npm outdated failed (unknown)" {
+		t.Errorf("%q", r.Reason)
+	}
+	// Un paquete que se llama «error» no es un fallo.
+	files := map[string]string{"package.json": `{"dependencies":{"error":"1.0.0"}}`, "package-lock.json": `{"packages":{"node_modules/error":{"version":"1.0.0"}}}`}
+	if r := runOne(t, files, `{"error":{"wanted":"1.0.0","latest":"2.0.0"}}`, 1); r.Status != "ran" || len(r.Findings) != 1 || r.Findings[0].Subject != "npm:error" {
+		t.Errorf("%+v", r)
+	}
+}
+
+// Coherencia: 0 con el mapa vacío, 1 con el mapa no vacío; cualquier otra combinación es error.
+func TestNPMOutdatedExitCodeMustMatchOutput(t *testing.T) {
+	one := `{"a":{"wanted":"1.0.0","latest":"2.0.0"}}`
+	for name, tc := range map[string]struct {
+		out    string
+		code   int
+		status string
+	}{
+		"0 + empty":     {`{}`, 0, "ran"},
+		"1 + non-empty": {one, 1, "ran"},
+		"0 + non-empty": {one, 0, "error"},
+		"1 + empty":     {`{}`, 1, "error"},
+		"2 + non-empty": {one, 2, "error"},
+		"2 + empty":     {`{}`, 2, "error"},
+		"-1 killed":     {one, -1, "error"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if r := runOne(t, simple, tc.out, tc.code); r.Status != tc.status {
+				t.Errorf("%+v", r)
+			}
+		})
+	}
+}
+
+func TestNPMOutdatedAliasesAreMapped(t *testing.T) {
+	files := map[string]string{
+		"package.json":      `{"dependencies":{"al":"npm:is-odd@^3.0.0","@s/ok":"npm:lodash@4.17.0"}}`,
+		"package-lock.json": `{"packages":{"node_modules/al":{"version":"3.0.0"},"node_modules/@s/ok":{"version":"4.17.0"}}}`,
+	}
+	out := `{"@s/ok:lodash@4.17.0":{"wanted":"4.17.0","latest":"4.18.1"},"al:is-odd@^3.0.0":{"wanted":"3.0.1","latest":"3.0.1"}}`
+	r := runOne(t, files, out, 1)
+	if r.Status != "ran" || len(r.Findings) != 2 || len(r.Notes) != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if r.Findings[0].Subject != "npm:@s/ok" || r.Findings[1].Subject != "npm:al" || r.Findings[1].Evidence["current"] != "3.0.0" {
+		t.Errorf("%+v", r.Findings)
+	}
+}
+
+// Lo que no se evalúa se avisa; nunca se descarta en silencio.
+func TestNPMOutdatedNotesForUnevaluated(t *testing.T) {
+	files := map[string]string{
+		"package.json":      `{"workspaces":["packages/*"],"dependencies":{"a":"1.0.0","g":"git+https://evil.example/x.git","nolock":"1.0.0"}}`,
+		"package-lock.json": `{"packages":{"node_modules/a":{"version":"1.0.0"}}}`,
+	}
+	out := `{"a":{"wanted":"1.0.0","latest":"1.0.0"},"nolock":{"wanted":"1.0.0","latest":"2.0.0"},"stranger":{"wanted":"1.0.0","latest":"2.0.0"}}`
+	r := runOne(t, files, out, 1)
+	want := []string{deps.NoteWorkspaces, deps.NoteNonRegistry, deps.NoteNoLockEntry, deps.NoteUnmatched}
+	for _, w := range want {
+		found := false
+		for _, n := range r.Notes {
+			found = found || n == w
+		}
+		if !found {
+			t.Errorf("falta el aviso %q en %v", w, r.Notes)
+		}
+	}
+	// Sin nada especial, sin avisos.
+	if r := runOne(t, simple, `{"a":{"wanted":"1.0.0","latest":"1.0.0"}}`, 1); len(r.Notes) != 0 {
+		t.Errorf("%v", r.Notes)
 	}
 }
