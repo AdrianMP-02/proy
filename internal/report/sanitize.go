@@ -10,32 +10,45 @@ import (
 // Redacted es el marcador que sustituye a los secretos.
 const Redacted = "***"
 
-// Los patrones NO exigen longitud mínima (STRIDE H4): un token cortado por un
-// truncado previo seguiría casando. Además Sanitize se aplica antes de truncar.
-var secretPatterns = []struct {
-	re   *regexp.Regexp
-	repl string
-}{
-	// userinfo en URL: https://user:pass@host -> https://***@host
-	{regexp.MustCompile(`://[^/@\s]+@`), "://" + Redacted + "@"},
-	// Cabeceras Authorization (hasta fin de línea) y esquema Bearer.
-	{regexp.MustCompile(`(?i)authorization:[^\r\n]*`), "Authorization: " + Redacted},
-	{regexp.MustCompile(`(?i)\bbearer[ \t]+[^\s"']*`), "Bearer " + Redacted},
-	// Tokens de GitHub, GitLab y npm.
-	{regexp.MustCompile(`github_pat_[A-Za-z0-9_]*`), Redacted},
-	{regexp.MustCompile(`gh[pousr]_[A-Za-z0-9_]*`), Redacted},
-	{regexp.MustCompile(`glpat-[A-Za-z0-9_-]*`), Redacted},
-	{regexp.MustCompile(`npm_[A-Za-z0-9]*`), Redacted},
-}
+// Los patrones de token llevan longitud real y delimitador (menos falsos
+// positivos en texto libre). H4 sigue cubierto porque se sanea ANTES de truncar.
+// El userinfo usa una regex ávida a propósito (`://[^\s]*@`): prefiere redactar
+// de más a dejar pasar `https://u:p@ss@host` o `https://u:pa/ss@host`.
+var (
+	reUserinfo    = regexp.MustCompile(`://[^\s]*@`)
+	tokenPatterns = []struct {
+		re   *regexp.Regexp
+		repl string
+	}{
+		// Cabeceras Authorization (hasta fin de línea) y esquema Bearer.
+		{regexp.MustCompile(`(?i)authorization:[^\r\n]*`), "Authorization: " + Redacted},
+		{regexp.MustCompile(`(?i)\bbearer[ \t]+[^\s"']*`), "Bearer " + Redacted},
+		// Tokens de GitHub, GitLab y npm.
+		{regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{22,}`), Redacted},
+		{regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,}`), Redacted},
+		{regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`), Redacted},
+		{regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`), Redacted},
+	}
+)
+
+// redactUserinfo: https://user:pass@host -> https://***@host.
+func redactUserinfo(s string) string { return reUserinfo.ReplaceAllString(s, "://"+Redacted+"@") }
 
 // Sanitize sustituye por *** credenciales y tokens conocidos (T14). Es la
-// única función de saneado: todo texto que salga de proy pasa por ella.
+// única función de saneado de texto libre: todo texto que salga de proy pasa
+// por ella.
 func Sanitize(s string) string {
-	for _, p := range secretPatterns {
+	s = redactUserinfo(s)
+	for _, p := range tokenPatterns {
 		s = p.re.ReplaceAllString(s, p.repl)
 	}
 	return s
 }
+
+// sanitizeIdentity es el saneado de los campos de identidad (path, name): solo
+// userinfo y ShortenHome; los patrones de token no se aplican (una ruta o un
+// nombre de directorio legítimo no debe alterarse).
+func sanitizeIdentity(s, home string) string { return ShortenHome(redactUserinfo(s), home) }
 
 // SanitizeTruncate sanea y DESPUÉS trunca a max bytes (sin partir runas).
 func SanitizeTruncate(s string, max int) string {
@@ -50,16 +63,31 @@ func SanitizeTruncate(s string, max int) string {
 	return s[:cut] + "…"
 }
 
-// ShortenHome sustituye el directorio personal por ~ (T15).
+// ShortenHome sustituye el directorio personal por ~ (T15), solo cuando está
+// al principio de la cadena o tras un delimitador, y seguido de "/" o de un
+// final/delimitador (nunca en mitad de otra ruta, p. ej. /home/u2).
 func ShortenHome(s, home string) string {
 	if len(home) < 2 {
 		return s
 	}
 	home = strings.TrimRight(home, "/")
-	if s == home {
-		return "~"
+	const delims = " \t\r\n\"'`(=:,;[<{"
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if strings.HasPrefix(s[i:], home) {
+			before := i == 0 || strings.IndexByte(delims, s[i-1]) >= 0
+			end := i + len(home)
+			after := end == len(s) || s[end] == '/' || strings.IndexByte(delims, s[end]) >= 0
+			if before && after {
+				b.WriteByte('~')
+				i = end
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+		i++
 	}
-	return strings.ReplaceAll(s, home+"/", "~/")
+	return b.String()
 }
 
 // SanitizeAll recorre genéricamente (reflexión) todos los strings de v, que
@@ -71,10 +99,12 @@ func SanitizeAll(v any, home string) {
 	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return
 	}
-	walk(rv.Elem(), func(s string) string { return ShortenHome(Sanitize(s), home) })
+	free := func(s string) string { return ShortenHome(Sanitize(s), home) }
+	identity := func(s string) string { return sanitizeIdentity(s, home) }
+	walk(rv.Elem(), free, identity)
 }
 
-func walk(v reflect.Value, f func(string) string) {
+func walk(v reflect.Value, f, id func(string) string) {
 	switch v.Kind() {
 	case reflect.String:
 		if v.CanSet() {
@@ -82,7 +112,7 @@ func walk(v reflect.Value, f func(string) string) {
 		}
 	case reflect.Pointer:
 		if !v.IsNil() {
-			walk(v.Elem(), f)
+			walk(v.Elem(), f, id)
 		}
 	case reflect.Interface:
 		if v.IsNil() {
@@ -90,25 +120,31 @@ func walk(v reflect.Value, f func(string) string) {
 		}
 		cp := reflect.New(v.Elem().Type()).Elem()
 		cp.Set(v.Elem())
-		walk(cp, f)
+		walk(cp, f, id)
 		if v.CanSet() {
 			v.Set(cp)
 		}
 	case reflect.Struct:
 		for i := 0; i < v.NumField(); i++ {
-			if v.Type().Field(i).IsExported() {
-				walk(v.Field(i), f)
+			sf := v.Type().Field(i)
+			if !sf.IsExported() {
+				continue
+			}
+			if sf.Tag.Get("sanitize") == "identity" {
+				walk(v.Field(i), id, id)
+			} else {
+				walk(v.Field(i), f, id)
 			}
 		}
 	case reflect.Slice, reflect.Array:
 		for i := 0; i < v.Len(); i++ {
-			walk(v.Index(i), f)
+			walk(v.Index(i), f, id)
 		}
 	case reflect.Map:
 		for _, k := range v.MapKeys() {
 			cp := reflect.New(v.Type().Elem()).Elem()
 			cp.Set(v.MapIndex(k))
-			walk(cp, f)
+			walk(cp, f, id)
 			nk := k
 			if k.Kind() == reflect.String {
 				nk = reflect.New(k.Type()).Elem()
