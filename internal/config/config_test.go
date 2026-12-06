@@ -277,3 +277,41 @@ func TestDefaultsAreIndependent(t *testing.T) {
 		t.Error("Defaults comparte memoria")
 	}
 }
+
+// MEDIO-1: los globs absolutos se canonicalizan, así que casan contra rutas
+// canónicas aunque la configuración los escriba a través de un symlink.
+func TestGlobsThroughSymlinkMatchCanonicalPaths(t *testing.T) {
+	opts, dir := setup(t, "")
+	real, err := filepath.EvalSymlinks(filepath.Join(dir, "home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(real, "Proyectos", "api"), 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	toml := "[deps]\ntrusted_repos = [\"" + link + "/Proyectos/api\"]\nosv_allow_private = [\"" + link + "/Proyectos/priv/*\"]\n" +
+		"[scan]\nignore = [\"" + link + "/Proyectos/arch/**\"]\nexclude = [\"" + link + "/Proyectos/skip\"]\n"
+	cfgFile := filepath.Join(dir, "sym.toml")
+	if err := os.WriteFile(cfgFile, []byte(toml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts.Flags.ConfigPath = cfgFile
+	cfg, err := config.Load(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canon := filepath.Join(real, "Proyectos")
+	if !cfg.IsTrusted(filepath.Join(canon, "api")) {
+		t.Errorf("trusted_repos no casa con la ruta canónica: %v", cfg.Deps.TrustedRepos)
+	}
+	if !cfg.OSVAllowedPrivate(filepath.Join(canon, "priv", "x")) {
+		t.Errorf("osv_allow_private no casa: %v", cfg.Deps.OSVAllowPrivate)
+	}
+	if !config.MatchAny(cfg.Scan.Ignore, filepath.Join(canon, "arch", "old")) || cfg.Scan.Exclude[0] != filepath.Join(canon, "skip") {
+		t.Errorf("ignore/exclude: %v %v", cfg.Scan.Ignore, cfg.Scan.Exclude)
+	}
+}

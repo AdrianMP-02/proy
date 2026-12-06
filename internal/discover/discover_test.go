@@ -11,13 +11,47 @@ import (
 	"github.com/AdrianMP-02/proy/internal/discover"
 )
 
+// mk crea directorios bajo root. Un rel que termina en ".git" crea un
+// directorio git con estructura mínima válida (HEAD, objects/, refs/).
 func mk(t *testing.T, root string, rel ...string) {
 	t.Helper()
+	if len(rel) == 0 {
+		t.Fatal("mk sin rutas relativas: no crearía nada")
+	}
 	for _, r := range rel {
-		if err := os.MkdirAll(filepath.Join(root, r), 0o755); err != nil { //nolint:gosec // test
+		if r == "" {
+			t.Fatal("mk con ruta vacía")
+		}
+		p := filepath.Join(root, r)
+		if filepath.Base(p) == ".git" {
+			gitLayout(t, p)
+			continue
+		}
+		if err := os.MkdirAll(p, 0o755); err != nil { //nolint:gosec // test
 			t.Fatal(err)
 		}
 	}
+}
+
+// mkabs crea un directorio de ruta absoluta.
+func mkabs(t *testing.T, path string) {
+	t.Helper()
+	if !filepath.IsAbs(path) {
+		t.Fatalf("mkabs necesita ruta absoluta: %q", path)
+	}
+	if err := os.MkdirAll(path, 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+}
+
+func gitLayout(t *testing.T, dir string) {
+	t.Helper()
+	for _, d := range []string{"objects", "refs"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil { //nolint:gosec // test
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(dir, "HEAD"), "ref: refs/heads/main\n")
 }
 
 func write(t *testing.T, path, content string) {
@@ -137,7 +171,7 @@ func TestNoSymlinksFollowedNoSpecialFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := syscall.Mkfifo(filepath.Join(root, "fifo"), 0o600); err != nil {
-		t.Skipf("mkfifo: %v", err)
+		t.Fatalf("mkfifo: %v", err)
 	}
 	mk(t, root, "real/.git")
 	// .git que es un symlink (a un directorio externo) o un FIFO: error, sin abrirlo.
@@ -236,7 +270,7 @@ func TestUnreadableDirectoryWarns(t *testing.T) {
 func TestGitFileValidation(t *testing.T) {
 	base := canon(t, t.TempDir())
 	external := filepath.Join(base, "external", ".git")
-	mk(t, external)
+	mkabs(t, external)
 
 	type tc struct {
 		name    string
@@ -245,11 +279,11 @@ func TestGitFileValidation(t *testing.T) {
 	}
 	cases := []tc{
 		{"gitdir dentro del repo", func(r string) {
-			mk(t, r, ".gitdata")
+			gitLayout(t, filepath.Join(r, ".gitdata"))
 			write(t, filepath.Join(r, ".git"), "gitdir: .gitdata\n")
 		}, false},
 		{"gitdir absoluto dentro del repo", func(r string) {
-			mk(t, r, ".gitdata")
+			gitLayout(t, filepath.Join(r, ".gitdata"))
 			write(t, filepath.Join(r, ".git"), "gitdir: "+filepath.Join(r, ".gitdata")+"\r\n")
 		}, false},
 		{"gitdir externo", func(r string) {
@@ -264,38 +298,68 @@ func TestGitFileValidation(t *testing.T) {
 		{"gitdir vacío", func(r string) { write(t, filepath.Join(r, ".git"), "gitdir:   \n") }, true},
 		{"sin línea gitdir", func(r string) { write(t, filepath.Join(r, ".git"), "basura\n") }, true},
 		{"worktree legítimo", func(r string) {
-			wt := filepath.Join(base, "main", ".git", "worktrees", "wt1")
-			mk(t, wt)
-			write(t, filepath.Join(wt, "commondir"), "../..\n")
+			wt := worktree(t, filepath.Join(base, "main"), r)
 			write(t, filepath.Join(r, ".git"), "gitdir: "+wt+"\n")
 		}, false},
 		{"worktree con commondir absoluto", func(r string) {
-			wt := filepath.Join(base, "main2", ".git", "worktrees", "wt1")
-			mk(t, wt)
+			wt := worktree(t, filepath.Join(base, "main2"), r)
 			write(t, filepath.Join(wt, "commondir"), filepath.Join(base, "main2", ".git"))
 			write(t, filepath.Join(r, ".git"), "gitdir: "+wt+"\n")
 		}, false},
 		{"worktree con commondir hacia otro sitio", func(r string) {
-			wt := filepath.Join(base, "main3", ".git", "worktrees", "wt1")
-			mk(t, wt)
+			wt := worktree(t, filepath.Join(base, "main3"), r)
 			write(t, filepath.Join(wt, "commondir"), external)
 			write(t, filepath.Join(r, ".git"), "gitdir: "+wt+"\n")
 		}, true},
 		{"worktree sin commondir", func(r string) {
-			wt := filepath.Join(base, "main4", ".git", "worktrees", "wt1")
-			mk(t, wt)
+			wt := worktree(t, filepath.Join(base, "main4"), r)
+			if err := os.Remove(filepath.Join(wt, "commondir")); err != nil {
+				t.Fatal(err)
+			}
 			write(t, filepath.Join(r, ".git"), "gitdir: "+wt+"\n")
 		}, true},
 		{"parece worktree pero el padre no es .git", func(r string) {
 			wt := filepath.Join(base, "main5", "x", "worktrees", "wt1")
-			mk(t, wt)
+			gitLayout(t, filepath.Join(base, "main5", "x"))
+			mkabs(t, wt)
+			write(t, filepath.Join(wt, "HEAD"), "ref: refs/heads/x\n")
 			write(t, filepath.Join(wt, "commondir"), "../..\n")
+			write(t, filepath.Join(wt, "gitdir"), filepath.Join(r, ".git")+"\n")
+			write(t, filepath.Join(r, ".git"), "gitdir: "+wt+"\n")
+		}, true},
+		{"worktree sin puntero de vuelta (gitdir)", func(r string) {
+			wt := worktree(t, filepath.Join(base, "main6"), r)
+			if err := os.Remove(filepath.Join(wt, "gitdir")); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(r, ".git"), "gitdir: "+wt+"\n")
+		}, true},
+		{"worktree que apunta de vuelta a otro repo", func(r string) {
+			wt := worktree(t, filepath.Join(base, "main7"), r)
+			write(t, filepath.Join(wt, "gitdir"), filepath.Join(base, "otro", ".git")+"\n")
+			write(t, filepath.Join(r, ".git"), "gitdir: "+wt+"\n")
+		}, true},
+		{"worktree con puntero relativo", func(r string) {
+			wt := worktree(t, filepath.Join(base, "main8"), r)
+			rel, _ := filepath.Rel(wt, filepath.Join(r, ".git"))
+			write(t, filepath.Join(wt, "gitdir"), rel+"\n")
+			write(t, filepath.Join(r, ".git"), "gitdir: "+wt+"\n")
+		}, false},
+		{"gitdir dentro del repo pero vacío", func(r string) {
+			mkabs(t, filepath.Join(r, ".gitdata"))
+			write(t, filepath.Join(r, ".git"), "gitdir: .gitdata\n")
+		}, true},
+		{"worktree con repo común inválido", func(r string) {
+			wt := worktree(t, filepath.Join(base, "main9"), r)
+			if err := os.Remove(filepath.Join(base, "main9", ".git", "HEAD")); err != nil {
+				t.Fatal(err)
+			}
 			write(t, filepath.Join(r, ".git"), "gitdir: "+wt+"\n")
 		}, true},
 	}
 	for i, c := range cases {
 		repo := filepath.Join(base, "repos", "r"+itoa(i))
-		mk(t, repo)
+		mkabs(t, repo)
 		c.setup(repo)
 		res, err := discover.Find(discover.Options{Repos: []string{repo}})
 		if err != nil || len(res.Repos) != 1 {
@@ -312,19 +376,79 @@ func TestGitFileValidation(t *testing.T) {
 	}
 }
 
+// worktree crea <main>/.git (válido) y <main>/.git/worktrees/wt1 con HEAD,
+// commondir y el puntero de vuelta a <repo>/.git.
+func worktree(t *testing.T, main, repo string) string {
+	t.Helper()
+	gitLayout(t, filepath.Join(main, ".git"))
+	wt := filepath.Join(main, ".git", "worktrees", "wt1")
+	mkabs(t, wt)
+	write(t, filepath.Join(wt, "HEAD"), "ref: refs/heads/wt\n")
+	write(t, filepath.Join(wt, "commondir"), "../..\n")
+	write(t, filepath.Join(wt, "gitdir"), filepath.Join(repo, ".git")+"\n")
+	return wt
+}
+
 func TestGitFileIsFIFO(t *testing.T) {
-	// Un .git que es FIFO ya se cubre arriba; aquí un commondir FIFO no debe colgar.
+	// Un commondir que es FIFO no debe colgar la lectura.
 	base := canon(t, t.TempDir())
-	wt := filepath.Join(base, "main", ".git", "worktrees", "w")
-	mk(t, wt)
-	if err := syscall.Mkfifo(filepath.Join(wt, "commondir"), 0o600); err != nil {
-		t.Skip(err)
-	}
 	repo := filepath.Join(base, "r")
-	mk(t, repo)
+	mkabs(t, repo)
+	wt := worktree(t, filepath.Join(base, "main"), repo)
+	if err := os.Remove(filepath.Join(wt, "commondir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(wt, "commondir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	write(t, filepath.Join(repo, ".git"), "gitdir: "+wt+"\n")
 	res, err := discover.Find(discover.Options{Repos: []string{repo}})
-	if err != nil || len(res.Repos[0].Errors) != 1 {
+	if err != nil || len(res.Repos) != 1 || len(res.Repos[0].Errors) != 1 {
 		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+// BAJO-3: un .git que es un directorio vacío o inventado no se acepta.
+func TestEmptyOrFakeGitDirRejected(t *testing.T) {
+	root := canon(t, t.TempDir())
+	mkabs(t, filepath.Join(root, "empty", ".git"))
+	mkabs(t, filepath.Join(root, "nohead", ".git", "objects"))
+	mkabs(t, filepath.Join(root, "nohead", ".git", "refs"))
+	mkabs(t, filepath.Join(root, "headdir", ".git", "HEAD")) // HEAD es un directorio
+	mk(t, root, "ok/.git")
+	res, err := discover.Find(discover.Options{Roots: []string{root}, MaxDepth: 2})
+	if err != nil || len(res.Repos) != 4 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	for _, r := range res.Repos {
+		want := r.Name != "ok"
+		if got := len(r.Errors) > 0; got != want {
+			t.Errorf("%s: errores=%v", r.Name, r.Errors)
+		}
+		if want && r.Errors[0].Code != discover.CodeInvalidGitdir {
+			t.Errorf("%s: código %q", r.Name, r.Errors[0].Code)
+		}
+	}
+}
+
+// MEDIO-1: los globs ignore/exclude absolutos casan aunque la raíz se escriba
+// a través de un symlink.
+func TestIgnoreAndExcludeThroughSymlinkedRoot(t *testing.T) {
+	real := canon(t, t.TempDir())
+	mk(t, real, "keep/.git", "arch/old/.git", "skip/deep/.git")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	res, err := discover.Find(discover.Options{
+		Roots: []string{link}, MaxDepth: 3,
+		Ignore:  []string{link + "/arch/**"},
+		Exclude: []string{link + "/skip"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := names(res); len(got) != 1 || got[0] != "keep" {
+		t.Errorf("repos = %v, quiero solo [keep]", got)
 	}
 }
