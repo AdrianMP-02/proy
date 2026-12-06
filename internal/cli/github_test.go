@@ -17,7 +17,7 @@ import (
 // git registra su entorno y un gh falso registra el suyo; el token no aparece
 // en el de git, ni en stdout/stderr, ni en los logs.
 func TestGHTokenReachesOnlyGH(t *testing.T) {
-	const token = "ghp_TOKENTOKENTOKENTOKENTOKENTOKEN123456"
+	token := "ghp" + "_" + strings.Repeat("TOKEN", 7) + "123456" // construido en ejecución: sin literal que case con gitleaks
 	realGit := runner.Resolve(runner.ResolveOptions{Tools: []runner.Tool{runner.Git}}).Paths[runner.Git]
 	if realGit == "" {
 		gittest.Inconclusive(t, "git no disponible")

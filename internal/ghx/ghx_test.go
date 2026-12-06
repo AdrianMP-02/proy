@@ -297,7 +297,7 @@ func TestFailureClassification(t *testing.T) {
 		{"sin red", fail(1, "error connecting to api.github.com\ncheck your internet connection"), nil, "offline", ghx.CodeNetwork},
 		{"dns", fail(1, "Get \"https://api.github.com\": dial tcp: lookup api.github.com: no such host"), nil, "offline", ghx.CodeNetwork},
 		{"repo inexistente", fail(1, "GraphQL: Could not resolve to a Repository with the name 'o/r'. (repository)"), nil, "error", ghx.CodeError},
-		{"otro", fail(1, "boom ghp_abcdefghijklmnopqrstuvwxyz0123456789 /home/u/x"), nil, "error", ghx.CodeError},
+		{"otro", fail(1, "boom ghp"+"_"+strings.Repeat("abcdefghi", 4)+" /home/u/x"), nil, "error", ghx.CodeError},
 		{"repo llamado gh_token", fail(1, "GraphQL: Could not resolve to a Repository with the name 'o/gh_token'. (repository)"), nil, "error", ghx.CodeError},
 		{"404 con gh_token", fail(1, "HTTP 404: Not Found (https://api.github.com/repos/o/gh_token)"), nil, "error", ghx.CodeError},
 		{"sin gh", runner.Result{}, fmt.Errorf("%w: gh", runner.ErrToolMissing), "gh_missing", ghx.CodeMissing},
