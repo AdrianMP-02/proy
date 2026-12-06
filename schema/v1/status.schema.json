@@ -40,7 +40,8 @@
             "gh_missing",
             "gh_unauthenticated",
             "offline",
-            "error"
+            "error",
+            "not_checked"
           ],
           "type": "string"
         }
@@ -233,7 +234,14 @@
           "type": "string"
         },
         "last_commit": {
-          "$ref": "#/$defs/LastCommit"
+          "oneOf": [
+            {
+              "$ref": "#/$defs/LastCommit"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "name": {
           "type": "string"

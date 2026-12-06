@@ -5,7 +5,10 @@
 package report
 
 // SchemaVersion es la versión del esquema JSON ("MAJOR.MINOR", ADR-0002 §1).
-const SchemaVersion = "1.0"
+//
+// Historial: 1.0 inicial; 1.1 (hito 2) añade github.status = "not_checked" (PRs
+// aún no consultados) y permite last_commit = null en repos sin commits.
+const SchemaVersion = "1.1"
 
 // Valores de Kind.
 const (
@@ -74,7 +77,7 @@ type PR struct {
 
 // GitHub agrupa el estado de GitHub de un repo.
 type GitHub struct {
-	Status string `json:"status" jsonschema:"enum=ok,enum=not_github,enum=gh_missing,enum=gh_unauthenticated,enum=offline,enum=error"`
+	Status string `json:"status" jsonschema:"enum=ok,enum=not_github,enum=gh_missing,enum=gh_unauthenticated,enum=offline,enum=error,enum=not_checked"`
 	PRs    []PR   `json:"prs"`
 }
 
@@ -91,7 +94,7 @@ type Repo struct {
 	Dirty      Dirty       `json:"dirty"`
 	Clean      bool        `json:"clean"`
 	StashCount int         `json:"stash_count"`
-	LastCommit LastCommit  `json:"last_commit"`
+	LastCommit *LastCommit `json:"last_commit"`
 	Remote     *Remote     `json:"remote"`
 	GitHub     GitHub      `json:"github"`
 	Errors     []RepoError `json:"errors"`
