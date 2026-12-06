@@ -12,10 +12,8 @@ const Redacted = "***"
 
 // Los patrones de token llevan longitud real y delimitador (menos falsos
 // positivos en texto libre). H4 sigue cubierto porque se sanea ANTES de truncar.
-// El userinfo usa una regex ávida a propósito (`://[^\s]*@`): prefiere redactar
-// de más a dejar pasar `https://u:p@ss@host` o `https://u:pa/ss@host`.
 var (
-	reUserinfo    = regexp.MustCompile(`://[^\s]*@`)
+	reURLRest     = regexp.MustCompile(`://\S*`)
 	tokenPatterns = []struct {
 		re   *regexp.Regexp
 		repl string
@@ -32,7 +30,31 @@ var (
 )
 
 // redactUserinfo: https://user:pass@host -> https://***@host.
-func redactUserinfo(s string) string { return reUserinfo.ReplaceAllString(s, "://"+Redacted+"@") }
+//
+// Tras "://" la autoridad llega hasta la primera "/". Reglas, de más a menos
+// estrictas (siempre se prefiere redactar de más):
+//  1. Si la autoridad contiene "@", el userinfo es todo hasta la ÚLTIMA "@" de
+//     la autoridad (cubre `u:p@ss@host`); lo que sigue (`/@types/node`) no se toca.
+//  2. Si no la contiene pero tiene ":" y hay una "@" después, es un userinfo con
+//     "/" sin codificar (`u:pa/ss@host`): se redacta hasta la última "@".
+//  3. Si no hay ":" en la autoridad, la "@" posterior es parte de la ruta
+//     (`registry.npmjs.org/@types/node`) y no se toca.
+//
+// Límites documentados: `host:8080/@types/x` se sobre-redacta (indistinguible de
+// `u:pa/ss@host`) y un userinfo sin ":" que contenga "/" no se redacta.
+func redactUserinfo(s string) string {
+	return reURLRest.ReplaceAllStringFunc(s, func(m string) string {
+		rest := m[len("://"):]
+		auth, _, hasPath := strings.Cut(rest, "/")
+		switch {
+		case strings.Contains(auth, "@"):
+			return "://" + Redacted + rest[strings.LastIndex(auth, "@"):]
+		case hasPath && strings.Contains(auth, ":") && strings.Contains(rest, "@"):
+			return "://" + Redacted + rest[strings.LastIndex(rest, "@"):]
+		}
+		return m
+	})
+}
 
 // Sanitize sustituye por *** credenciales y tokens conocidos (T14). Es la
 // única función de saneado de texto libre: todo texto que salga de proy pasa

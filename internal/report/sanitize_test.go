@@ -132,6 +132,39 @@ func TestSanitizeAllWalksEverything(t *testing.T) {
 	report.SanitizeAll(s, "") // no puntero: no-op
 }
 
+// BAJO (hito 1): la ruta de un paquete scoped de npm no es userinfo, pero
+// ninguna variante con contraseña puede pasar.
+func TestRedactUserinfoNpmScopeVsPassword(t *testing.T) {
+	keep := []string{
+		"https://registry.npmjs.org/@types/node",
+		"https://registry.npmjs.org/@types/node/-/node-1.0.0.tgz",
+		"GET https://registry.npmjs.org/@scope%2fpkg 404",
+		"see https://github.com/o/r/blob/main/@x/y",
+	}
+	for _, k := range keep {
+		if got := report.Sanitize(k); got != k {
+			t.Errorf("sobre-redacta %q -> %q", k, got)
+		}
+	}
+	// Con userinfo antes y "@" en la ruta: se redacta el userinfo y se conserva host y ruta.
+	if got := report.Sanitize("https://u:SECRET@host/@types/node@1.0"); got != "https://***@host/@types/node@1.0" {
+		t.Errorf("userinfo + ruta scoped: %q", got)
+	}
+	for _, leak := range []string{
+		"https://u:pa/ssSECRET@host/x", "https://u:p@ssSECRET@host/x", "https://u:SECRET@host/@types/node",
+		"https://u:12/SECRET@host", "https://TOKEN@host/@types/node",
+	} {
+		got := report.Sanitize(leak)
+		if strings.Contains(got, "SECRET") || strings.Contains(got, "TOKEN") || !strings.Contains(got, report.Redacted) {
+			t.Errorf("filtra %q -> %q", leak, got)
+		}
+	}
+	// Límite documentado: host:puerto + "/@" se sobre-redacta (prefiere redactar de más).
+	if got := report.Sanitize("https://h:8080/@types/node"); !strings.Contains(got, report.Redacted) {
+		t.Errorf("host:puerto debe sobre-redactar: %q", got)
+	}
+}
+
 func TestTerminalSafe(t *testing.T) {
 	cases := map[string]string{
 		"a\x1b]52;c;ZXZpbA==\x07b":             "ab",
