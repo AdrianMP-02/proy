@@ -256,13 +256,14 @@ func validateGit(args []string) error {
 }
 
 var (
+	ghHost   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
 	ghTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 	// Campos fijos permitidos de `gh pr list --json`.
 	ghPRFields = map[string]bool{
 		"number": true, "title": true, "url": true, "state": true, "isDraft": true,
 		"headRefName": true, "baseRefName": true, "reviewDecision": true,
 		"statusCheckRollup": true, "updatedAt": true, "mergedAt": true,
-		"author": true, "reviewRequests": true, "isCrossRepository": true,
+		"author": true, "reviewRequests": true, "isCrossRepository": true, "headRefOid": true,
 	}
 	ghForbidden = map[string]bool{
 		"-X": true, "--method": true, "-f": true, "-F": true, "--field": true,
@@ -280,8 +281,12 @@ func validateGH(args []string) error {
 	if len(args) == 3 && args[0] == "api" && args[1] == "-i" && args[2] == "user" {
 		return nil
 	}
+	// Host distinto de github.com: --hostname (nunca GH_HOST, que se descarta).
+	if len(args) == 5 && args[0] == "api" && args[1] == "--hostname" && ghHost.MatchString(args[2]) && args[3] == "-i" && args[4] == "user" {
+		return nil
+	}
 	if len(args) < 2 {
-		return deny("gh: only pr list, repo view and api -i user are allowed")
+		return deny("gh: only pr list, repo view and api [--hostname <host>] -i user are allowed")
 	}
 	kind := args[0] + " " + args[1]
 	if kind != "pr list" && kind != "repo view" {
