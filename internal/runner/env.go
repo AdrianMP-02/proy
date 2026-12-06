@@ -44,7 +44,9 @@ var (
 		"NO_COLOR", "SSL_CERT_FILE", "SSL_CERT_DIR",
 	}
 	ghEnv = []string{
-		"GH_TOKEN", "GH_HOST", "GH_ENTERPRISE_TOKEN", "GH_CONFIG_DIR",
+		// GH_HOST y GH_REPO NO se heredan nunca (el host va en -R, o en
+		// --hostname en llamadas sin -R): un entorno hostil no redirige gh.
+		"GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_CONFIG_DIR",
 		"XDG_CONFIG_HOME", "DBUS_SESSION_BUS_ADDRESS",
 	}
 )

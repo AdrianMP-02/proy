@@ -35,7 +35,7 @@ func envMap(out string) map[string]string {
 var dirtyEnv = []string{
 	"PATH=/usr/bin:.:rel/bin::/bin", "HOME=/home/u", "LANG=C", "LC_ALL=C", "TMPDIR=/tmp",
 	"HTTPS_PROXY=http://p:1", "https_proxy=http://p:1", "NO_COLOR=1", "SSL_CERT_FILE=/c.pem",
-	"NPM_TOKEN=npmsecret", "AWS_SECRET_ACCESS_KEY=awssecret", "GH_TOKEN=ghsecret", "GH_HOST=github.com",
+	"NPM_TOKEN=npmsecret", "AWS_SECRET_ACCESS_KEY=awssecret", "GH_TOKEN=ghsecret", "GH_HOST=evil.example", "GH_REPO=evil/x",
 	"XDG_CONFIG_HOME=/x", "DBUS_SESSION_BUS_ADDRESS=unix:path=/b",
 	"GIT_DIR=/evil", "GIT_WORK_TREE=/evil", "GIT_INDEX_FILE=/evil", "GIT_CEILING_DIRECTORIES=/e",
 	"GIT_SSH_COMMAND=evil", "OSV_SCANNER_API=evil", "NPM_CONFIG_REGISTRY=https://evil",
@@ -104,7 +104,7 @@ func TestEnvGitHasNoGHToken(t *testing.T) {
 func TestEnvGH(t *testing.T) {
 	e := runEnv(t, runner.GH, "api", "-i", "user")
 	for k, want := range map[string]string{
-		"GH_TOKEN": "ghsecret", "GH_HOST": "github.com", "XDG_CONFIG_HOME": "/x",
+		"GH_TOKEN": "ghsecret", "XDG_CONFIG_HOME": "/x",
 		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/b", "GH_PROMPT_DISABLED": "1", "GH_PAGER": "cat", "GH_NO_UPDATE_NOTIFIER": "1",
 		"GIT_CONFIG_COUNT": "17",
 	} {
@@ -112,8 +112,10 @@ func TestEnvGH(t *testing.T) {
 			t.Errorf("%s = %q, quiero %q", k, e[k], want)
 		}
 	}
-	if _, ok := e["GH_REPO"]; ok {
-		t.Error("GH_REPO no debe pasarse")
+	for _, k := range []string{"GH_REPO", "GH_HOST"} {
+		if _, ok := e[k]; ok {
+			t.Errorf("%s no debe pasarse a gh", k)
+		}
 	}
 	if _, ok := e["NPM_TOKEN"]; ok {
 		t.Error("gh hereda NPM_TOKEN")
@@ -238,6 +240,21 @@ func TestOutputLimitStdout(t *testing.T) {
 	}
 	if time.Since(start) > 10*time.Second {
 		t.Error("tardó demasiado")
+	}
+}
+
+// El stdout de gh tiene su propio tope de 8 MiB, menor que el general.
+func TestGHStdoutLimit8MiB(t *testing.T) {
+	bin := script(t, t.TempDir(), "gh", "head -c 9437184 /dev/zero")
+	r := runner.New(runner.Options{Binaries: map[runner.Tool]string{runner.GH: bin}})
+	_, err := r.Run(context.Background(), req(runner.GH, "api", "-i", "user"))
+	if !errors.Is(err, runner.ErrOutputLimit) {
+		t.Fatalf("esperaba ErrOutputLimit con 9 MiB: %v", err)
+	}
+	bin = script(t, t.TempDir(), "gh", "head -c 7340032 /dev/zero")
+	r = runner.New(runner.Options{Binaries: map[runner.Tool]string{runner.GH: bin}})
+	if res, err := r.Run(context.Background(), req(runner.GH, "api", "-i", "user")); err != nil || len(res.Stdout) != 7340032 {
+		t.Fatalf("7 MiB deben pasar: %v %d", err, len(res.Stdout))
 	}
 }
 

@@ -39,7 +39,7 @@ func TestGHTokenReachesOnlyGH(t *testing.T) {
 	}
 	gitLog, ghLog := filepath.Join(tmp, "git.env"), filepath.Join(tmp, "gh.env")
 	wrapGit := write("git", "env >> '"+gitLog+"'\nexec '"+realGit+"' \"$@\"\n")
-	fakeGH := write("gh", "env >> '"+ghLog+"'\npwd >> '"+ghLog+"'\necho '[]'\n")
+	fakeGH := write("gh", "env >> '"+ghLog+"'\npwd >> '"+ghLog+"'\necho \"ARGS $*\" >> '"+ghLog+"'\necho '[]'\n")
 
 	root := filepath.Join(tmp, "repos")
 	repo := filepath.Join(root, "r")
@@ -62,7 +62,7 @@ func TestGHTokenReachesOnlyGH(t *testing.T) {
 			return runner.New(runner.Options{
 				Binaries: res.Paths, Timeout: timeout, ForbiddenRoots: forbidden,
 				Environ: func() []string {
-					return []string{"PATH=/usr/bin:/bin", "HOME=" + tmp, "GH_TOKEN=" + token, "GITHUB_TOKEN=" + token + "x", "NPM_TOKEN=npmsecret"}
+					return []string{"PATH=/usr/bin:/bin", "HOME=" + tmp, "GH_TOKEN=" + token, "GITHUB_TOKEN=" + token + "x", "NPM_TOKEN=npmsecret", "GH_HOST=evil.example", "GH_REPO=evil/x"}
 				},
 			})
 		},
@@ -86,6 +86,18 @@ func TestGHTokenReachesOnlyGH(t *testing.T) {
 	}
 	if strings.Contains(ghEnv, "NPM_TOKEN") || strings.Contains(ghEnv, "GITHUB_TOKEN") {
 		t.Errorf("gh recibe secretos ajenos:\n%s", ghEnv)
+	}
+	for _, k := range []string{"GH_HOST", "GH_REPO", "evil.example", "evil/x"} {
+		if strings.Contains(ghEnv, k+"=") || (strings.HasPrefix(k, "evil") && strings.Contains(ghEnv, k)) {
+			t.Errorf("gh recibió %s del entorno:\n%s", k, ghEnv)
+		}
+		if strings.Contains(gitEnv, k+"=") {
+			t.Errorf("git recibió %s", k)
+		}
+	}
+	wantArgs := "ARGS pr list -R github.com/o/r --state open --json number,title,url,state,isDraft,headRefName,baseRefName,isCrossRepository,reviewDecision,statusCheckRollup,updatedAt --limit 200"
+	if strings.Count(ghEnv, "ARGS ") != 1 || !strings.Contains(ghEnv, wantArgs+"\n") {
+		t.Errorf("argumentos de gh inesperados:\n%s", ghEnv)
 	}
 	// gh corrió en un directorio neutral, no en el repo.
 	if !strings.Contains(ghEnv, "proy-gh-") || strings.Contains(ghEnv, "\n"+repo+"\n") {
