@@ -99,8 +99,19 @@ func baseCell(p Repo) string {
 	return "-"
 }
 
+// hasGitError: algún error que no sea de GitHub (código gh_*): esos no
+// invalidan los datos de git del repo.
+func hasGitError(p Repo) bool {
+	for _, e := range p.Errors {
+		if !strings.HasPrefix(e.Code, "gh_") {
+			return true
+		}
+	}
+	return false
+}
+
 func dirtyCell(p Repo) string {
-	if len(p.Errors) > 0 {
+	if hasGitError(p) {
 		return "-"
 	}
 	if p.Clean {
