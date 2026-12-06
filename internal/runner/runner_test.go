@@ -72,7 +72,7 @@ func TestEnvWhitelistNPM(t *testing.T) {
 	}
 	for k, want := range map[string]string{
 		"HOME": "/home/u", "LANG": "C", "HTTPS_PROXY": "http://p:1", "https_proxy": "http://p:1",
-		"NO_COLOR": "1", "SSL_CERT_FILE": "/c.pem", "NPM_CONFIG_USERCONFIG": "/dev/null", "NPM_CONFIG_GLOBALCONFIG": "/dev/null",
+		"NO_COLOR": "1", "SSL_CERT_FILE": "/c.pem", "NPM_CONFIG_UPDATE_NOTIFIER": "false",
 	} {
 		if e[k] != want {
 			t.Errorf("%s = %q, quiero %q", k, e[k], want)
