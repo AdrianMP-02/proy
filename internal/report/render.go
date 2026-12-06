@@ -3,6 +3,7 @@ package report
 import (
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 )
 
@@ -22,19 +23,48 @@ func countOrDash(n *int) string {
 	return fmt.Sprint(*n)
 }
 
-// RenderStatus escribe la tabla humana de status (tabwriter, sin colores).
-// Todo texto de terceros pasa por TerminalSafe.
+func branchCell(p Repo) string {
+	switch {
+	case p.Branch != nil:
+		return TerminalSafe(*p.Branch)
+	case p.Detached:
+		return "(detached " + TerminalSafe(p.Head) + ")"
+	}
+	return "-"
+}
+
+func dirtyCell(p Repo) string {
+	if len(p.Errors) > 0 {
+		return "-"
+	}
+	if p.Clean {
+		return "clean"
+	}
+	return fmt.Sprintf("+%d ~%d ?%d !%d", p.Dirty.Staged, p.Dirty.Unstaged, p.Dirty.Untracked, p.Dirty.Conflicted)
+}
+
+func notesCell(p Repo) string {
+	var codes []string
+	for _, e := range p.Errors {
+		codes = append(codes, TerminalSafe(e.Code))
+	}
+	return strings.Join(codes, ",")
+}
+
+// RenderStatus escribe la tabla humana de status (tabwriter, sin colores: no
+// hace falta mirar NO_COLOR porque la fase 1 no emite ninguno). DIRTY resume
+// staged(+) unstaged(~) untracked(?) y conflictos(!). Todo texto de terceros
+// pasa por TerminalSafe.
 func RenderStatus(w io.Writer, r StatusReport) error {
 	if len(r.Repos) == 0 {
 		_, err := fmt.Fprintln(w, "No repositories reported.")
 		return err
 	}
 	t := tw(w)
-	fmt.Fprintln(t, "REPO\tBRANCH\tUPSTREAM\tAHEAD\tBEHIND\tDIRTY\tSTASH")
+	fmt.Fprintln(t, "REPO\tBRANCH\tUPSTREAM\tAHEAD\tBEHIND\tDIRTY\tSTASH\tNOTES")
 	for _, p := range r.Repos {
-		dirty := p.Dirty.Staged + p.Dirty.Unstaged + p.Dirty.Untracked + p.Dirty.Conflicted
-		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%d\t%d\n", TerminalSafe(p.Path), orDash(p.Branch),
-			orDash(p.Upstream), countOrDash(p.Ahead), countOrDash(p.Behind), dirty, p.StashCount)
+		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", TerminalSafe(p.Path), branchCell(p),
+			orDash(p.Upstream), countOrDash(p.Ahead), countOrDash(p.Behind), dirtyCell(p), p.StashCount, notesCell(p))
 	}
 	return t.Flush()
 }

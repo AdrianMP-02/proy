@@ -81,7 +81,7 @@ func TestStatusJSONValidAgainstSchema(t *testing.T) {
 	if err := json.Unmarshal(h.stdout.Bytes(), &doc); err != nil {
 		t.Fatalf("stdout no es solo JSON: %v", err)
 	}
-	if doc["schema_version"] != "1.0" || doc["kind"] != "status" || doc["generated_at"] != "2026-12-06T10:15:00Z" {
+	if doc["schema_version"] != "1.1" || doc["kind"] != "status" || doc["generated_at"] != "2026-12-06T10:15:00Z" {
 		t.Errorf("%v", doc)
 	}
 	if strings.Contains(h.stdout.String(), "warning") {
