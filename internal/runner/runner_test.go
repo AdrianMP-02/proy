@@ -250,7 +250,7 @@ func TestOutputLimitStderr(t *testing.T) {
 }
 
 func TestSafeStderr(t *testing.T) {
-	res := runner.Result{Stderr: []byte("fatal: https://u:SECRET@h/x ghp_abc123")}
+	res := runner.Result{Stderr: []byte("fatal: https://u:SECRET@h/x ghp_" + strings.Repeat("Ab1", 12))}
 	got := res.SafeStderr()
 	if strings.Contains(got, "SECRET") || strings.Contains(got, "ghp_") {
 		t.Errorf("fuga: %q", got)
