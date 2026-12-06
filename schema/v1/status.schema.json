@@ -34,13 +34,15 @@
           "type": "array"
         },
         "status": {
-          "enum": [
+          "description": "Open set: consumers must tolerate unknown values. Known: ok, not_github, gh_missing, gh_unauthenticated, offline, error, not_checked (PRs not queried yet).",
+          "examples": [
             "ok",
             "not_github",
             "gh_missing",
             "gh_unauthenticated",
             "offline",
-            "error"
+            "error",
+            "not_checked"
           ],
           "type": "string"
         }
@@ -230,10 +232,24 @@
           "$ref": "#/$defs/GitHub"
         },
         "head": {
-          "type": "string"
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "last_commit": {
-          "$ref": "#/$defs/LastCommit"
+          "oneOf": [
+            {
+              "$ref": "#/$defs/LastCommit"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "name": {
           "type": "string"

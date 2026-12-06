@@ -1,8 +1,7 @@
-# proy status --json --root <tmp> devuelve JSON válido contra el esquema v1
-# y nada más que JSON en stdout.
-exec git init -q -b main repos/a
-exec git init -q -b main repos/b
-exec proy status --json --root $WORK/repos
+# proy status --json --root <tmp> sin repos devuelve JSON válido contra el
+# esquema v1, solo JSON en stdout y código 0.
+mkdir empty/plain
+exec proy status --json --root $WORK/empty
 stdout '"schema_version": "1.0"'
 stdout '"kind": "status"'
 stdout '"repos": \[\]'

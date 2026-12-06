@@ -1,0 +1,207 @@
+package cli_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/AdrianMP-02/proy/internal/cli"
+	"github.com/AdrianMP-02/proy/internal/report"
+	"github.com/AdrianMP-02/proy/internal/runner/gittest"
+	"github.com/AdrianMP-02/proy/internal/schematest"
+)
+
+// fixturesRoot crea, bajo una raíz temporal, repos con cambios (staged,
+// unstaged, untracked), stash, conflicto de merge, HEAD separado, repo sin
+// commits y un worktree enlazado.
+func fixturesRoot(t *testing.T) (root string, repos []string) {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(name string) string {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // test
+			t.Fatal(err)
+		}
+		gittest.Git(t, dir, "init", "-q", "-b", "main")
+		gittest.Write(t, dir, "a.txt", "hola\n")
+		gittest.Git(t, dir, "add", "-A")
+		gittest.Git(t, dir, "commit", "-q", "-m", "init")
+		repos = append(repos, dir)
+		return dir
+	}
+
+	dirty := mk("dirty")
+	gittest.Write(t, dirty, "a.txt", "stash me\n")
+	gittest.Git(t, dirty, "stash", "push", "-q")
+	gittest.Write(t, dirty, "a.txt", "unstaged\n")
+	gittest.Write(t, dirty, "staged.txt", "s\n")
+	gittest.Git(t, dirty, "add", "staged.txt")
+	gittest.Write(t, dirty, "sub/untracked.txt", "u\n")
+	gittest.Git(t, dirty, "remote", "add", "origin", "https://user:SECRETPASS@github.com/o/dirty.git")
+
+	conflict := mk("conflict")
+	gittest.Git(t, conflict, "checkout", "-q", "-b", "other")
+	gittest.Write(t, conflict, "a.txt", "other\n")
+	gittest.Git(t, conflict, "commit", "-q", "-am", "other")
+	gittest.Git(t, conflict, "checkout", "-q", "main")
+	gittest.Write(t, conflict, "a.txt", "main\n")
+	gittest.Git(t, conflict, "commit", "-q", "-am", "main")
+	if _, err := gittest.TryGit(conflict, "merge", "other"); err == nil {
+		t.Fatal("el merge debía entrar en conflicto")
+	}
+
+	detached := mk("detached")
+	gittest.Git(t, detached, "checkout", "-q", "--detach")
+
+	unborn := filepath.Join(root, "unborn")
+	if err := os.MkdirAll(unborn, 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	gittest.Git(t, unborn, "init", "-q", "-b", "main")
+	repos = append(repos, unborn)
+
+	wtMain := mk("wtmain")
+	wt := filepath.Join(root, "wt")
+	gittest.Git(t, wtMain, "worktree", "add", "-q", "-b", "wtb", wt)
+	repos = append(repos, wt)
+	return root, repos
+}
+
+func realApp(t *testing.T, stdout, stderr *bytes.Buffer) *cli.App {
+	t.Helper()
+	gittest.RealRunner(t, 0) // salta (o falla en CI) si no hay git
+	tmp := t.TempDir()
+	return &cli.App{
+		Stdout: stdout, Stderr: stderr,
+		Getenv:        func(k string) string { return os.Getenv(k) },
+		Now:           func() time.Time { return time.Date(2026, 12, 6, 10, 15, 0, 0, time.UTC) },
+		Home:          func() (string, error) { return tmp, nil },
+		UserConfigDir: func() (string, error) { return filepath.Join(tmp, "cfg"), nil },
+	}
+}
+
+// CERO ESCRITURAS (CISO, plan H2): antes y después de `proy status`, la salida
+// de `git status --porcelain=v2`, el sha256 de .git/index, el tamaño y mtime de
+// todo .git y el árbol de trabajo deben coincidir.
+func TestStatusZeroWrites(t *testing.T) {
+	root, repos := fixturesRoot(t)
+	before := map[string]string{}
+	for _, r := range repos {
+		before[r] = gittest.Snapshot(t, r)
+	}
+	// Dejar pasar el tiempo para que un mtime tocado se note.
+	time.Sleep(20 * time.Millisecond)
+
+	var out1, out2, errb bytes.Buffer
+	if code := realApp(t, &out1, &errb).Execute([]string{"status", "--json", "--root", root}); code != cli.ExitOK {
+		t.Fatalf("exit %d\n%s\n%s", code, errb.String(), out1.String())
+	}
+	var human, errh bytes.Buffer
+	if code := realApp(t, &human, &errh).Execute([]string{"status", "--root", root}); code != cli.ExitOK {
+		t.Fatalf("exit %d\n%s", code, errh.String())
+	}
+	if code := realApp(t, &out2, &errb).Execute([]string{"status", "--json", "--root", root}); code != cli.ExitOK {
+		t.Fatalf("exit %d", code)
+	}
+
+	for _, r := range repos {
+		if after := gittest.Snapshot(t, r); after != before[r] {
+			t.Errorf("proy status modificó %s\n--- antes\n%s\n--- después\n%s", filepath.Base(r), before[r], after)
+		}
+	}
+
+	// Determinismo (H4): misma entrada, mismos bytes.
+	if !bytes.Equal(out1.Bytes(), out2.Bytes()) {
+		t.Error("dos ejecuciones dan JSON distinto")
+	}
+	if err := schematest.Validate(report.KindStatus, out1.Bytes()); err != nil {
+		t.Fatalf("%v\n%s", err, out1.String())
+	}
+	if bytes.Contains(out1.Bytes(), []byte("SECRETPASS")) || bytes.Contains(human.Bytes(), []byte("SECRETPASS")) {
+		t.Error("credencial del remoto en la salida")
+	}
+
+	var doc struct {
+		Repos []struct {
+			Path     string `json:"path"`
+			Name     string `json:"name"`
+			Detached bool   `json:"detached"`
+			Dirty    struct{ Staged, Unstaged, Untracked, Conflicted int }
+			Stash    int `json:"stash_count"`
+			Errors   []struct{ Code string }
+		}
+	}
+	if err := json.Unmarshal(out1.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	for i, r := range doc.Repos {
+		got[r.Name]++
+		if len(r.Errors) != 0 {
+			t.Errorf("%s: %+v", r.Name, r.Errors)
+		}
+		if i > 0 && doc.Repos[i-1].Path >= r.Path {
+			t.Errorf("repos no ordenados por ruta: %s >= %s", doc.Repos[i-1].Path, r.Path)
+		}
+		switch r.Name {
+		case "dirty":
+			if r.Dirty.Staged != 1 || r.Dirty.Unstaged != 1 || r.Dirty.Untracked != 1 || r.Stash != 1 {
+				t.Errorf("dirty: %+v", r)
+			}
+		case "conflict":
+			if r.Dirty.Conflicted != 1 {
+				t.Errorf("conflict: %+v", r)
+			}
+		case "detached":
+			if !r.Detached {
+				t.Errorf("detached: %+v", r)
+			}
+		}
+	}
+	if len(doc.Repos) != len(repos) {
+		t.Errorf("repos informados = %d, esperados %d (%v)", len(doc.Repos), len(repos), got)
+	}
+}
+
+// T16/MEDIO: los avisos de stderr no pueden llevar escapes ni saltos de línea
+// aunque vengan en el nombre de un directorio con un repo inseguro.
+func TestStderrWarningsAreTerminalSafe(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	evil := filepath.Join(root, "bad\x1b]52;c;ZZZZ\x07\nFAKE-LINE\x1b[31m")
+	if err := os.MkdirAll(evil, 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(evil, ".git"), []byte("gitdir: /definitely/outside\n"), 0o644); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := realApp(t, &out, &errb).Execute([]string{"status", "--root", root}); code != cli.ExitTotal {
+		t.Fatalf("exit %d, quiero 4\n%s", code, errb.String())
+	}
+	got := errb.String()
+	if !bytes.Contains([]byte(got), []byte("unsafe_gitdir")) {
+		t.Fatalf("falta el aviso del repo: %q", got)
+	}
+	for _, bad := range []string{"\x1b", "\x07", "ZZZZ"} {
+		if bytes.Contains([]byte(got), []byte(bad)) {
+			t.Errorf("stderr contiene %q: %q", bad, got)
+		}
+	}
+	for _, l := range bytes.Split(bytes.TrimRight([]byte(got), "\n"), []byte("\n")) {
+		if !bytes.HasPrefix(l, []byte("proy: ")) {
+			t.Errorf("línea inyectada en stderr: %q", l)
+		}
+	}
+	if bytes.ContainsAny(out.Bytes(), "\x1b\x07") {
+		t.Errorf("stdout humano con escapes: %q", out.String())
+	}
+}

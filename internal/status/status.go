@@ -1,0 +1,158 @@
+// Package status construye report.Repo por cada repo descubierto usando solo
+// git (hito 2), con concurrencia acotada y orden determinista. Los PRs llegan
+// en el hito 3: aquí github.status es not_checked/offline/not_github.
+package status
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"runtime"
+	"strings"
+	"sync"
+
+	"github.com/AdrianMP-02/proy/internal/discover"
+	"github.com/AdrianMP-02/proy/internal/gitx"
+	"github.com/AdrianMP-02/proy/internal/report"
+	"github.com/AdrianMP-02/proy/internal/runner"
+)
+
+// MaxConcurrency es el tope de repos en paralelo (T11).
+const MaxConcurrency = 8
+
+// Códigos de error por repo (además de los de discover).
+const (
+	CodeUnsafeFilterDriver = "unsafe_filter_driver"
+	CodeDubiousOwnership   = "dubious_ownership"
+	CodeTimeout            = "timeout"
+	CodeOutputLimit        = "output_limit"
+	CodeGitError           = "git_error"
+)
+
+// Options configura Build.
+type Options struct {
+	Runner runner.Runner
+	// GitHubHost es el único host al que, en el hito 3, se preguntará por PRs.
+	GitHubHost string
+	Offline    bool
+	// Concurrency: 0 = min(GOMAXPROCS, MaxConcurrency); nunca mayor que eso.
+	Concurrency int
+}
+
+// Workers devuelve la concurrencia efectiva.
+func (o Options) Workers() int {
+	limit := min(runtime.GOMAXPROCS(0), MaxConcurrency)
+	if o.Concurrency <= 0 || o.Concurrency > limit {
+		return limit
+	}
+	return o.Concurrency
+}
+
+// Build procesa los repos y devuelve un report.Repo por cada uno, en el mismo
+// orden que la entrada (discover ya los ordena por ruta). Un fallo en un repo
+// se registra en sus errors; solo la cancelación del contexto devuelve error.
+func Build(ctx context.Context, repos []discover.Repo, opts Options) ([]report.Repo, error) {
+	out := make([]report.Repo, len(repos))
+	idx := make(chan int)
+	var wg sync.WaitGroup
+	for range min(opts.Workers(), max(len(repos), 1)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range idx {
+				out[i] = one(ctx, repos[i], opts)
+			}
+		}()
+	}
+	for i := range repos {
+		if ctx.Err() != nil {
+			break
+		}
+		idx <- i
+	}
+	close(idx)
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Counts devuelve cuántos repos se procesaron sin error y cuántos fallaron.
+func Counts(repos []report.Repo) (ok, failed int) {
+	for _, r := range repos {
+		if len(r.Errors) == 0 {
+			ok++
+		} else {
+			failed++
+		}
+	}
+	return ok, failed
+}
+
+func base(r discover.Repo) report.Repo {
+	return report.Repo{
+		Path: r.Path, Name: r.Name,
+		GitHub: report.GitHub{Status: "not_checked", PRs: []report.PR{}},
+		Errors: []report.RepoError{},
+	}
+}
+
+func one(ctx context.Context, d discover.Repo, opts Options) report.Repo {
+	rep := base(d)
+	if len(d.Errors) > 0 { // unsafe_gitdir / invalid_gitdir: no se ejecuta git
+		rep.Errors = append(rep.Errors, d.Errors...)
+		return rep
+	}
+	info, err := gitx.Read(ctx, opts.Runner, d.Path)
+	if err != nil {
+		rep.Errors = append(rep.Errors, classify(err))
+		return rep
+	}
+	rep.Branch, rep.Detached = info.Branch, info.Detached
+	rep.Upstream, rep.Ahead, rep.Behind = info.Upstream, info.Ahead, info.Behind
+	rep.Dirty = report.Dirty{Staged: info.Staged, Unstaged: info.Unstaged, Untracked: info.Untracked, Conflicted: info.Conflicted}
+	rep.Clean = rep.Dirty == (report.Dirty{})
+	rep.StashCount = info.StashCount
+	if c := info.LastCommit; c != nil {
+		head := c.SHA
+		rep.Head = &head
+		rep.LastCommit = &report.LastCommit{SHA: c.SHA, CommittedAt: c.CommittedAt}
+	}
+	if rm := info.Remote; rm != nil {
+		rep.Remote = &report.Remote{Name: rm.Name, Host: rm.Host, Owner: rm.Owner, Repo: rm.Repo}
+	}
+	rep.GitHub.Status = githubStatus(rep.Remote, opts)
+	return rep
+}
+
+func githubStatus(rm *report.Remote, opts Options) string {
+	switch {
+	case rm == nil || !strings.EqualFold(rm.Host, opts.GitHubHost):
+		return "not_github"
+	case opts.Offline:
+		return "offline"
+	}
+	return "not_checked" // hito 3: aquí se consultarán los PRs con gh
+}
+
+// classify convierte un error en un RepoError con mensaje FIJO: nunca copia
+// stderr de git (puede traer rutas absolutas o URLs con credenciales).
+func classify(err error) report.RepoError {
+	var ge *gitx.GitError
+	var fe *runner.FilterEnumError
+	switch {
+	case errors.As(err, &fe) && gitx.IsDubiousOwnership(fe.Stderr),
+		errors.As(err, &ge) && ge.DubiousOwnership():
+		return report.RepoError{Code: CodeDubiousOwnership, Message: "git refuses the repository: it belongs to another user (proy never adds safe.directory)"}
+	case errors.Is(err, runner.ErrUnsafeFilter):
+		return report.RepoError{Code: CodeUnsafeFilterDriver, Message: "the repository's filter drivers could not be neutralized; its status is not reported"}
+	case errors.Is(err, runner.ErrTimeout):
+		return report.RepoError{Code: CodeTimeout, Message: "git timed out"}
+	case errors.Is(err, runner.ErrOutputLimit):
+		return report.RepoError{Code: CodeOutputLimit, Message: "git output exceeded the size limit"}
+	case errors.As(err, &ge):
+		return report.RepoError{Code: CodeGitError, Message: fmt.Sprintf("git %s failed (exit %d)", ge.Op, ge.ExitCode)}
+	}
+	return report.RepoError{Code: CodeGitError, Message: "git failed or produced unexpected output"}
+}
