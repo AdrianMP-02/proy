@@ -14,7 +14,7 @@ exec git init -q -b main repos/novenv
 exec proy doctor --config cfg-untrusted.toml --json --root $WORK/repos
 jsonschema doctor stdout
 stdout '"check": "deps.outdated",\s+"status": "skipped",\s+"reason": "untrusted repo: python outdated requires trusted_repos or --trust-repos"'
-! stdout '"subject": "requests"'
+! stdout '"subject": "pypi:requests"'
 ! exists bin/uv.log
 ! exists SENTINEL-python
 
@@ -26,7 +26,7 @@ stdout '--trust-repos trusts EVERY repository'
 exec cat out.json
 jsonschema doctor out.json
 stdout '"check": "deps.outdated",\s+"status": "ran",\s+"reason": "skipped in 1 case\(s\): python outdated needs an existing .venv'
-stdout '"subject": "requests"'
+stdout '"subject": "pypi:requests"'
 stdout '"ecosystem": "python"'
 stdout '"update_type": "major"'
 # La invocación exacta: --no-config, índice fijo y el python del .venv; nada más.
@@ -40,14 +40,15 @@ grep -count=1 'ARGS: --no-config pip list --outdated --format json --index-url h
 exec sh -c 'printf "[deps]\ntrusted_repos = [\"%s/repos/withvenv\"]\n[doctor]\nchecks = [\"deps.outdated\"]\n" "$WORK" > cfg-trusted.toml'
 exec sh -c 'rm -f bin/uv.log'
 exec proy doctor --config cfg-trusted.toml --json --root $WORK/repos
-stdout '"subject": "requests"'
+stdout '"subject": "pypi:requests"'
 # El otro repo no es de confianza: sigue omitido.
 stdout 'skipped in 1 case\(s\): untrusted repo: python outdated requires'
 grep -count=1 '^ARGS:' bin/uv.log
 
 # 4. uv que falla: error, nunca «al día».
 exec sh -c 'echo fail > bin/uv.mode'
-! exec proy doctor --config cfg-trusted.toml --json --root $WORK/repos
+exec sh -c 'proy doctor --config cfg-trusted.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
 stdout '"check": "deps.outdated",\s+"status": "error"'
 
 # Cero escrituras: ni .venv nuevo, ni caché, ni nada en el repo sin .venv.

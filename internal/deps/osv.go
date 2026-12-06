@@ -73,17 +73,17 @@ func (e *Engine) Vulnerable(ctx context.Context, targets []Target) ([]Result, st
 	return out, e.osvVersion
 }
 
-// lockfiles devuelve los lockfiles regulares de la raíz del repo (rutas absolutas).
-func lockfiles(fs *repoFS, canon string) (paths []string, unsafe []string) {
+// lockfiles devuelve los nombres de los lockfiles regulares de la raíz del repo.
+func lockfiles(fs *repoFS) (names []string, unsafe []string) {
 	for _, n := range runner.OSVLockfiles {
 		switch fs.kind(n) {
 		case kindRegular:
-			paths = append(paths, filepath.Join(canon, n))
+			names = append(names, n)
 		case kindUnsafe:
 			unsafe = append(unsafe, n)
 		}
 	}
-	return paths, unsafe
+	return names, unsafe
 }
 
 func (e *Engine) vulnerableRepo(ctx context.Context, t Target) Result {
@@ -94,7 +94,7 @@ func (e *Engine) vulnerableRepo(ctx context.Context, t Target) Result {
 	}
 	defer fs.close()
 
-	paths, unsafe := lockfiles(fs, canon)
+	paths, unsafe := lockfiles(fs)
 	if len(paths) == 0 {
 		switch {
 		case len(unsafe) > 0:
@@ -115,10 +115,12 @@ func (e *Engine) vulnerableRepo(ctx context.Context, t Target) Result {
 		return skipped(why)
 	}
 
-	// §C.1: auto solo consulta api.osv.dev para repos públicos o sin remoto; un
-	// privado (o no determinable) necesita osv_allow_private.
+	// §C.1: auto y online solo consultan api.osv.dev para repos públicos o sin
+	// remoto; un privado (o no determinable) necesita osv_allow_private también
+	// con online (que en la práctica equivale a auto). offline usa la base local
+	// y no envía nombres de paquetes.
 	offline := mode == OSVOffline
-	if mode == OSVAuto {
+	if mode == OSVAuto || mode == OSVOnline {
 		allowed := e.opts.OSVAllowPrivate != nil && e.opts.OSVAllowPrivate(canon)
 		if !allowed {
 			vis := VisUnknown
@@ -135,12 +137,20 @@ func (e *Engine) vulnerableRepo(ctx context.Context, t Target) Result {
 	if offline {
 		args = append(args, runner.OSVFlagOfflineVulns, runner.OSVFlagDownloadDBs)
 	}
+	// L2: osv-scanner recibe COPIAS de los lockfiles (leídas con O_NONBLOCK y fstat),
+	// nunca rutas del repo: no hay carrera con un symlink o una FIFO cambiados después.
 	names := map[string]bool{}
-	for _, p := range paths {
-		args = append(args, "-L", p)
-		names[filepath.Base(p)] = true
+	stage := map[string][]byte{}
+	for _, n := range paths {
+		data, err := fs.read(n, runner.MaxOSVStageFile)
+		if err != nil {
+			return failed(n + " could not be read as a regular file")
+		}
+		stage[n] = data
+		args = append(args, "-L", runner.OSVStageDir+"/"+n)
+		names[n] = true
 	}
-	res, err := e.opts.Runner.Run(ctx, runner.Request{Tool: runner.OSV, Args: args})
+	res, err := e.opts.Runner.Run(ctx, runner.Request{Tool: runner.OSV, Args: args, Stage: stage})
 	if r, bad := runFailure("osv-scanner", res, err); bad {
 		return r
 	}
@@ -222,11 +232,8 @@ func parseOSV(b []byte, names map[string]bool) ([]Finding, bool) {
 	if err := dec.Decode(&doc); err != nil || doc.Results == nil || dec.More() {
 		return nil, false
 	}
-	type item struct {
-		f        Finding
-		manifest string
-	}
-	var items []item
+	var out []Finding
+	seen := map[string]bool{}
 	for _, r := range *doc.Results {
 		manifest := filepath.Base(r.Source.Path)
 		if !names[manifest] {
@@ -253,7 +260,9 @@ func parseOSV(b []byte, names map[string]bool) ([]Finding, bool) {
 					return nil, false
 				}
 				sort.Strings(ids)
+				canon := canonicalID(ids)
 				sev := severityFromScore(g.MaxSeverity)
+				maxLabel := 0
 				fixed := map[string]bool{}
 				for _, id := range ids {
 					vi, ok := byID[id]
@@ -261,8 +270,9 @@ func parseOSV(b []byte, names map[string]bool) ([]Finding, bool) {
 						continue
 					}
 					v := p.Vulnerabilities[vi]
-					if sev == "" {
-						sev = severityFromLabel(v.DatabaseSpecific.Severity)
+					// Sin puntuación: la etiqueta MÁXIMA del grupo, no la primera.
+					if r := sevRank[severityFromLabel(v.DatabaseSpecific.Severity)]; r > maxLabel {
+						maxLabel = r
 					}
 					for _, a := range v.Affected {
 						if a.Package.Name != pk.Name {
@@ -278,38 +288,52 @@ func parseOSV(b []byte, names map[string]bool) ([]Finding, bool) {
 					}
 				}
 				if sev == "" {
+					sev = sevByRank[maxLabel]
+				}
+				if sev == "" {
 					sev = "medium" // la fuente no da severidad (ADR-0002 §4)
 				}
+				// El mismo paquete, versión y aviso dos veces en un lockfile es un hallazgo.
+				key := manifest + "\x00" + pk.Name + "\x00" + pk.Version + "\x00" + canon
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
 				fixedIn := slices.Sorted(mapKeys(fixed))
 				if len(fixedIn) > maxFixed {
 					fixedIn = fixedIn[:maxFixed]
 				}
-				items = append(items, item{manifest: manifest, f: Finding{
-					Subject:  fmt.Sprintf("%s@%s %s", pk.Name, pk.Version, ids[0]),
+				out = append(out, Finding{
+					// El subject incluye SIEMPRE el lockfile y un id de aviso canónico: el id del hallazgo es estable.
+					Subject:  fmt.Sprintf("%s@%s %s [%s]", pk.Name, pk.Version, canon, manifest),
 					Severity: sev,
 					Message:  fmt.Sprintf("%s %s is affected by %s", pk.Name, pk.Version, strings.Join(ids, ", ")),
 					Evidence: map[string]any{
 						"ecosystem": pk.Ecosystem, "manifest": manifest, "package": pk.Name, "version": pk.Version,
 						"advisory_ids": ids, "fixed_in": fixedIn,
 					},
-				}})
+				})
 			}
 		}
 	}
-	// El mismo (paquete, aviso) en dos lockfiles son dos hallazgos: el subject los distingue.
-	count := map[string]int{}
-	for _, it := range items {
-		count[it.f.Subject]++
-	}
-	out := make([]Finding, 0, len(items))
-	for _, it := range items {
-		if count[it.f.Subject] > 1 {
-			it.f.Subject += " [" + it.manifest + "]"
-		}
-		out = append(out, it.f)
-	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Subject < out[j].Subject })
 	return out, true
+}
+
+var (
+	sevRank   = map[string]int{"low": 1, "medium": 2, "high": 3, "critical": 4}
+	sevByRank = map[int]string{1: "low", 2: "medium", 3: "high", 4: "critical"}
+)
+
+// canonicalID elige el id canónico de un grupo: el primer GHSA- (ids ya ordenados)
+// y, si no hay, el menor.
+func canonicalID(sorted []string) string {
+	for _, id := range sorted {
+		if strings.HasPrefix(id, "GHSA-") {
+			return id
+		}
+	}
+	return sorted[0]
 }
 
 // severityFromScore convierte una puntuación CVSS (0-10) al enum; "" si no hay.

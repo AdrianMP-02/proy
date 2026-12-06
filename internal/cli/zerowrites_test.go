@@ -300,7 +300,7 @@ func TestDoctorDepsZeroWrites(t *testing.T) {
 	if err := schematest.Validate(report.KindDoctor, out.Bytes()); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	for _, want := range []string{`"subject": "lodash"`, `"subject": "requests"`, `"check": "deps.vulnerable"`} {
+	for _, want := range []string{`"subject": "npm:lodash"`, `"subject": "pypi:requests"`, `"check": "deps.vulnerable"`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("falta %s en la salida:\n%s", want, out.String())
 		}

@@ -23,7 +23,7 @@ exec sh -c 'echo vuln > bin/osv.mode'
 exec proy doctor --config cfg.toml --json --root $WORK/repos
 jsonschema doctor stdout
 stdout '"check": "deps.vulnerable",\s+"status": "ran",\s+"reason": "osv-scanner 2.7.1; skipped in 2 case\(s\): private or unknown visibility; enable with osv_allow_private; python: pyproject.toml has no lockfile'
-stdout '"subject": "lodash@4.17.15 GHSA-35jh-r3h4-6jhm"'
+stdout '"subject": "lodash@4.17.15 GHSA-35jh-r3h4-6jhm \[package-lock.json\]"'
 stdout '"severity": "high"'
 stdout '"advisory_ids": \['
 stdout '"fixed_in": \['
@@ -31,9 +31,9 @@ stdout '"4.17.21"'
 stdout '"manifest": "package-lock.json"'
 # Lockfiles explícitos (-L, ruta absoluta), config vacío propio, sin -r ni experimentales.
 grep -count=2 'ARGS: scan source --format json --no-resolve --config ' bin/osv.log
-grep 'ARGS: scan source .* -L .*/repos/pub/package-lock.json$' bin/osv.log
-grep 'ARGS: scan source .* -L .*/repos/local/pnpm-lock.yaml$' bin/osv.log
-! grep ' -r | --recursive| --experimental| --x-|osv-scanner\.toml|repos/priv' bin/osv.log
+grep 'ARGS: scan source .* -L .*/proy-osv-scanner-.*/lockfiles/package-lock.json$' bin/osv.log
+grep 'ARGS: scan source .* -L .*/proy-osv-scanner-.*/lockfiles/pnpm-lock.yaml$' bin/osv.log
+! grep ' -r | --recursive| --experimental| --x-|osv-scanner\.toml|/repos/' bin/osv.log
 grep -count=2 'CONFIG-EMPTY' bin/osv.log
 ! grep 'CONFIG-NOT-EMPTY\|CWD: .*/repos' bin/osv.log
 # El osv-scanner.toml del repo intentaba suprimir el aviso: sigue apareciendo.
@@ -43,7 +43,7 @@ exists repos/pub/osv-scanner.toml
 exec sh -c 'printf "[deps]\nosv_allow_private = [\"%s/repos/priv\"]\n[doctor]\nchecks = [\"deps.vulnerable\"]\n" "$WORK" > cfg-allow.toml'
 exec sh -c 'rm -f bin/osv.log'
 exec proy doctor --config cfg-allow.toml --json --root $WORK/repos
-grep 'ARGS: scan source .* -L .*/repos/priv/package-lock.json$' bin/osv.log
+grep -count=2 'ARGS: scan source .* -L .*/proy-osv-scanner-.*/lockfiles/package-lock.json$' bin/osv.log
 
 # 3. osv = "offline" usa la base local (sin visibilidad); osv = "off" lo desactiva.
 exec sh -c 'printf "[deps]\nosv = \"offline\"\n[doctor]\nchecks = [\"deps.vulnerable\"]\n" > cfg-offline.toml'
@@ -72,15 +72,18 @@ stdout '"check": "deps.vulnerable",\s+"status": "ran"'
 
 # 6. Error, timeout y salida vacía con código 0: error (código 3), nunca «limpio».
 exec sh -c 'echo err > bin/osv.mode'
-! exec proy doctor --config cfg-allow.toml --json --root $WORK/repos
+exec sh -c 'proy doctor --config cfg-allow.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
 stdout '"check": "deps.vulnerable",\s+"status": "error",\s+"reason": "failed in 3 case\(s\): osv-scanner failed \(exit 127\)'
 ! stdout 'GHSA'
 exec sh -c 'echo empty > bin/osv.mode'
-! exec proy doctor --config cfg-allow.toml --json --root $WORK/repos
+exec sh -c 'proy doctor --config cfg-allow.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
 stdout '"check": "deps.vulnerable",\s+"status": "error",\s+"reason": "failed in 3 case\(s\): osv-scanner returned unexpected output'
 exec sh -c 'echo sleep > bin/osv.mode'
 exec sh -c 'printf "[deps]\nosv_allow_private = [\"%s/repos/priv\"]\n[doctor]\nchecks = [\"deps.vulnerable\"]\ntimeout_seconds = 1\n" "$WORK" > cfg-timeout.toml'
-! exec proy doctor --config cfg-timeout.toml --json --root $WORK/repos
+exec sh -c 'proy doctor --config cfg-timeout.toml --json --root $WORK/repos; echo code=$?'
+stdout 'code=3'
 stdout '"check": "deps.vulnerable",\s+"status": "error",\s+"reason": "failed in 3 case\(s\): osv-scanner timed out'
 ! stdout 'GHSA'
 
