@@ -50,8 +50,10 @@ func newRepo(t *testing.T) string {
 
 func status(t *testing.T, r *runner.Real, dir string) runner.Result {
 	t.Helper()
-	res, err := r.Run(context.Background(), runner.Request{Tool: runner.Git, Dir: dir,
-		Args: []string{"status", "--porcelain=v2", "--branch", "--ignore-submodules=all"}})
+	res, err := r.Run(context.Background(), runner.Request{
+		Tool: runner.Git, Dir: dir,
+		Args: []string{"status", "--porcelain=v2", "--branch", "--ignore-submodules=all"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,8 +174,10 @@ func TestSentinelPagerAndSSH(t *testing.T) {
 	gitCmd(t, dir, "config", "core.pager", cmd)
 	gitCmd(t, dir, "config", "core.sshCommand", cmd)
 	gitCmd(t, dir, "config", "core.hooksPath", filepath.Dir(cmd))
-	if _, err := r.Run(context.Background(), runner.Request{Tool: runner.Git, Dir: dir,
-		Args: []string{"log", "-1", "--format=%H", "--end-of-options", "refs/heads/main"}}); err != nil {
+	if _, err := r.Run(context.Background(), runner.Request{
+		Tool: runner.Git, Dir: dir,
+		Args: []string{"log", "-1", "--format=%H", "--end-of-options", "refs/heads/main"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(sentinel); err == nil {
@@ -190,12 +194,16 @@ func TestFilterEnumerationCachedAndFailClosed(t *testing.T) {
 
 	// Directorio que no es repo: la enumeración falla o no hay filtros; no debe
 	// hacer pánico ni ejecutar nada.
-	if _, err := r.Run(context.Background(), runner.Request{Tool: runner.Git, Dir: t.TempDir(),
-		Args: []string{"status", "--porcelain=v2", "--branch", "--ignore-submodules=all"}}); err != nil {
+	if _, err := r.Run(context.Background(), runner.Request{
+		Tool: runner.Git, Dir: t.TempDir(),
+		Args: []string{"status", "--porcelain=v2", "--branch", "--ignore-submodules=all"},
+	}); err != nil {
 		t.Logf("fuera de repo: %v", err)
 	}
-	if _, err := r.Run(context.Background(), runner.Request{Tool: runner.Git, Dir: "/nonexistent-dir-proy",
-		Args: []string{"stash", "list"}}); err == nil {
+	if _, err := r.Run(context.Background(), runner.Request{
+		Tool: runner.Git, Dir: "/nonexistent-dir-proy",
+		Args: []string{"stash", "list"},
+	}); err == nil {
 		t.Error("un Dir inexistente debe dar error")
 	}
 }
@@ -212,8 +220,10 @@ func TestFilterOverridesFromConfig(t *testing.T) {
 	for _, p := range got {
 		keys[p.Key] = p.Value
 	}
-	for _, want := range []string{"filter.x.clean", "filter.x.smudge", "filter.x.process", "filter.x.required",
-		"filter.my f.clean", "filter.my f.required", "filter.a.b.process"} {
+	for _, want := range []string{
+		"filter.x.clean", "filter.x.smudge", "filter.x.process", "filter.x.required",
+		"filter.my f.clean", "filter.my f.required", "filter.a.b.process",
+	} {
 		if keys[want] != "false" {
 			t.Errorf("falta %s=false", want)
 		}

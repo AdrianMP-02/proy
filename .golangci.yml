@@ -1,0 +1,95 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - ineffassign
+    - unused
+    - gosec
+    - revive
+    - depguard
+    - forbidigo
+  settings:
+    depguard:
+      rules:
+        # ADR-0001/0003: el ÚNICO paquete que lanza procesos es internal/runner.
+        os-exec-only-in-runner:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/internal/runner/**"
+          deny:
+            - pkg: os/exec
+              desc: "os/exec solo se permite en internal/runner (ADR-0003); usa runner.Runner"
+        # ADR-0001: proy no hace peticiones HTTP propias. net/http solo existirá
+        # en internal/web (fase 2), que todavía no existe.
+        net-http-only-in-web:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/internal/web/**"
+          deny:
+            - pkg: net/http
+              desc: "net/http solo se permite en internal/web (fase 2)"
+        # internal/report es el contrato: no importa nada de internal/ salvo nada.
+        report-is-leaf:
+          list-mode: lax
+          files:
+            - "**/internal/report/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/AdrianMP-02/proy/internal
+              desc: "internal/report no importa otros paquetes internos"
+    forbidigo:
+      forbid:
+        - pattern: '^fmt\.Print(f|ln)?$'
+          msg: "escribe a un io.Writer inyectado (stdout solo para JSON/tabla; avisos a stderr)"
+        - pattern: '^(print|println)$'
+          msg: "no uses print/println"
+        - pattern: '^template\.HTML$'
+          msg: "template.HTML prohibido (ADR-0003 T30)"
+        - pattern: '\.WithUnsafe$'
+          msg: "goldmark WithUnsafe prohibido (ADR-0003 T30)"
+        - pattern: '^os\.Setenv$'
+          msg: "no modifiques el entorno del proceso"
+      analyze-types: true
+    gosec:
+      excludes:
+        - G104 # lo cubre errcheck
+    revive:
+      rules:
+        - name: exported
+        - name: error-return
+        - name: error-naming
+        - name: if-return
+        - name: indent-error-flow
+        - name: package-comments
+        - name: var-naming
+        - name: unused-parameter
+  exclusions:
+    presets:
+      - comments
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters: [gosec, forbidigo, revive]
+      - path: tools/genschema/
+        linters: [forbidigo]
+      - path: internal/report/render\.go
+        linters: [errcheck]
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/AdrianMP-02/proy

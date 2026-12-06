@@ -111,14 +111,14 @@ func TestSanitizeAllWalksEverything(t *testing.T) {
 
 func TestTerminalSafe(t *testing.T) {
 	cases := map[string]string{
-		"a\x1b]52;c;ZXZpbA==\x07b":   "ab",
-		"a\x1b]0;title\x1b\\b":       "ab",
-		"a\x1b[31mred\x1b[0m":        "ared",
-		"a\x1bPdcs\x1b\\b":           "ab",
-		"x\ty\nz\r":                  "xyz",
-		"del\x7f c1\u0085 bidi‮⁦end": "del c1 bidiend",
-		"ñandú ✓":                    "ñandú ✓",
-		"‎‏؜":                        "",
+		"a\x1b]52;c;ZXZpbA==\x07b":             "ab",
+		"a\x1b]0;title\x1b\\b":                 "ab",
+		"a\x1b[31mred\x1b[0m":                  "ared",
+		"a\x1bPdcs\x1b\\b":                     "ab",
+		"x\ty\nz\r":                            "xyz",
+		"del\x7f c1\u0085 bidi\u202e\u2066end": "del c1 bidiend",
+		"ñandú ✓":                              "ñandú ✓",
+		"\u200e\u200f\u061c":                   "",
 	}
 	for in, want := range cases {
 		if got := report.TerminalSafe(in); got != want {

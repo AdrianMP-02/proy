@@ -76,8 +76,10 @@ func TestFullReportsValidate(t *testing.T) {
 	dr := report.NewDoctor("0.1.0", "2026-12-06T10:16:00Z", false)
 	dr.Repos = []report.DoctorRepo{{Path: "~/code/api", Name: "api", Errors: []report.RepoError{}}}
 	dr.ChecksRun = []report.CheckRun{{Check: "deps.vulnerable", Status: "skipped", Reason: str("--offline")}}
-	dr.Findings = []report.Finding{{ID: "c3f1a09e2b7d", Check: "git.branch.orphan", Severity: "low", Subject: "x",
-		Message: "m", Evidence: map[string]any{"reason": "no_upstream"}}}
+	dr.Findings = []report.Finding{{
+		ID: "c3f1a09e2b7d", Check: "git.branch.orphan", Severity: "low", Subject: "x",
+		Message: "m", Evidence: map[string]any{"reason": "no_upstream"},
+	}}
 	doc, _ = schematest.Marshal(dr)
 	if err := schematest.Validate(report.KindDoctor, doc); err != nil {
 		t.Fatalf("doctor: %v\n%s", err, doc)
@@ -120,12 +122,12 @@ func TestRenderHuman(t *testing.T) {
 	}
 
 	dr := report.NewDoctor("v", "t", false)
-	dr.Findings = []report.Finding{{Severity: "low", Check: "c", Subject: "s\n", Message: "m‮"}}
+	dr.Findings = []report.Finding{{Severity: "low", Check: "c", Subject: "s\n", Message: "m\u202e"}}
 	b.Reset()
 	if err := report.RenderDoctor(&b, dr); err != nil {
 		t.Fatal(err)
 	}
-	if strings.ContainsAny(b.String(), "‮") || strings.Count(b.String(), "\n") != 2 {
+	if strings.ContainsAny(b.String(), "\u202e") || strings.Count(b.String(), "\n") != 2 {
 		t.Errorf("salida: %q", b.String())
 	}
 }

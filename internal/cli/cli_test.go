@@ -171,8 +171,13 @@ func TestTokenKeyRejectedWithoutLeak(t *testing.T) {
 
 func TestUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
-		{"--bogus"}, {"status", "--bogus"}, {"nope"}, {"status", "extra"}, {"doctor", "--fail-on", "extreme"},
-		{"status", "--config", "/no/existe.toml"}, {"status", "--json", "--fail-on", "low"},
+		{"--bogus"},
+		{"status", "--bogus"},
+		{"nope"},
+		{"status", "extra"},
+		{"doctor", "--fail-on", "extreme"},
+		{"status", "--config", "/no/existe.toml"},
+		{"status", "--json", "--fail-on", "low"},
 	} {
 		h := newHarness(t, goodGit)
 		if code := h.run(args...); code != cli.ExitUsage {
