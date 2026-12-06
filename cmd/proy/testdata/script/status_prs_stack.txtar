@@ -29,10 +29,12 @@ exec sh -c 'proy status --root $WORK/repos >out.txt 2>err.txt; echo code=$?'
 stdout 'code=0'
 exec cat out.txt
 stdout 'REPO +BRANCH +UPSTREAM +AHEAD +BEHIND +DIRTY +STASH +PRS +BASE +NOTES'
-stdout 'stack +c .* 3 stack:3 +#43>b +'
-stdout 'cycle +main .* 2 cycle +-'
-stdout 'local +main .* +- +-'
-stdout 'foreign +main .* +- +-'
+# Aserciones ancladas al final de línea: comprueban PRS y BASE de cada fila.
+stdout '(?m)/stack +c .* 3 stack:3 +#43>b *$'
+stdout '(?m)/stack-copy +main .* 3 stack:3 +- *$'
+stdout '(?m)/cycle +main .* 2 cycle +- *$'
+stdout '(?m)/local +main .* 0 +- +- *$'
+stdout '(?m)/foreign +main .* 0 +- +- *$'
 # Texto hostil de GitHub (OSC 52, CSI, bidi, DEL) no llega a la terminal.
 ! stdout '\x1b'
 ! stdout '\x07'
@@ -56,10 +58,11 @@ stdout '"relation": null'
 ! stdout 'ghp_'
 ! stderr .
 
-# Se consultó una vez por owner/repo distinto (stack, cycle): 2 llamadas, no 3 ni 5.
+# Dos ejecuciones x 2 repos distintos (stack y cycle) = 4 llamadas en total; stack-copy,
+# local y foreign no añaden ninguna (caché por owner/repo y not_github sin gh).
 exec sh -c 'wc -l < bin/gh.log | tr -d " "'
 stdout '^4$'
-# (2 ejecuciones x 2 repos distintos; stack-copy reutiliza la caché.)
+# stack se consultó una vez por ejecución (2), no 4: stack-copy reutiliza la caché.
 exec grep -ic 'pr list -R github.com/o/stack --state open --json' bin/gh.log
 stdout '^2$'
 ! exec grep -i 'evil.example' bin/gh.log

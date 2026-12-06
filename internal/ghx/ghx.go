@@ -27,6 +27,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bmatcuk/doublestar/v4"
+
 	"github.com/AdrianMP-02/proy/internal/report"
 	"github.com/AdrianMP-02/proy/internal/runner"
 )
@@ -52,6 +54,7 @@ const (
 	CodeTimeout         = "gh_timeout"
 	CodeOutputLimit     = "gh_output_limit"
 	CodeMalformed       = "gh_malformed"
+	CodeTruncated       = "gh_truncated"
 	CodeError           = "gh_error"
 )
 
@@ -86,8 +89,9 @@ type Result struct {
 
 // Client consulta PRs con caché por ejecución.
 type Client struct {
-	rn   runner.Runner
-	host string
+	rn        runner.Runner
+	host      string
+	longLived []string
 
 	mu    sync.Mutex
 	cache map[string]*entry
@@ -98,9 +102,10 @@ type entry struct {
 	res  Result
 }
 
-// New crea un cliente que solo consulta host (el [github].host de la config).
-func New(rn runner.Runner, host string) *Client {
-	return &Client{rn: rn, host: strings.ToLower(host), cache: map[string]*entry{}}
+// New crea un cliente que solo consulta host (el [github].host de la config);
+// longLived son los globs de [github].long_lived_branches.
+func New(rn runner.Runner, host string, longLived []string) *Client {
+	return &Client{rn: rn, host: strings.ToLower(host), longLived: longLived, cache: map[string]*entry{}}
 }
 
 // Calls devuelve cuántas consultas distintas se han lanzado (para los tests).
@@ -184,15 +189,21 @@ func (c *Client) query(ctx context.Context, req runner.Request, target string) R
 	if res.ExitCode != 0 {
 		return classifyFailure(res)
 	}
-	prs, err := parse(res.Stdout, target)
+	prs, skipped, err := parse(res.Stdout, target)
 	if err != nil {
 		return fail(StatusError, CodeMalformed, "gh returned an unexpected response")
 	}
 	slices.SortFunc(prs, func(a, b report.PR) int { return a.Number - b.Number }) // ADR-0002 §1: prs por number
-	Stack(prs)
+	Stack(prs, c.longLived)
+	if skipped > 0 { // parcial: el resto de PRs es válido
+		return Result{Status: StatusOK, PRs: prs, Err: &report.RepoError{
+			Code:    CodeMalformed,
+			Message: fmt.Sprintf("%d malformed PR(s) in the gh response were omitted", skipped),
+		}}
+	}
 	if len(prs) == PRLimit {
 		return Result{Status: StatusOK, PRs: prs, Err: &report.RepoError{
-			Code:    CodeError,
+			Code:    CodeTruncated,
 			Message: fmt.Sprintf("reached the limit of %d open PRs; the list and the stacks may be incomplete", PRLimit),
 		}}
 	}
@@ -206,15 +217,15 @@ func classifyFailure(res runner.Result) Result {
 	switch {
 	case strings.Contains(msg, "rate limit"):
 		return fail(StatusRateLimited, CodeRateLimited, "GitHub API rate limit exceeded")
-	case res.ExitCode == 4, strings.Contains(msg, "gh auth login"), strings.Contains(msg, "gh_token"),
+	case strings.Contains(msg, "could not resolve to a repository"), strings.Contains(msg, "http 404"):
+		return fail(StatusError, CodeError, "repository not found or not accessible with this gh login")
+	case res.ExitCode == 4, strings.Contains(msg, "gh auth login"),
 		strings.Contains(msg, "http 401"), strings.Contains(msg, "bad credentials"):
 		return fail(StatusGHUnauthenticated, CodeUnauthenticated, "gh is not authenticated (run 'gh auth login'); PRs are not shown")
 	case strings.Contains(msg, "error connecting to"), strings.Contains(msg, "dial tcp"),
 		strings.Contains(msg, "no such host"), strings.Contains(msg, "network is unreachable"),
 		strings.Contains(msg, "i/o timeout"), strings.Contains(msg, "tls handshake"):
 		return fail(StatusOffline, CodeNetwork, "GitHub is not reachable; PRs are not shown")
-	case strings.Contains(msg, "could not resolve to a repository"), strings.Contains(msg, "http 404"):
-		return fail(StatusError, CodeError, "repository not found or not accessible with this gh login")
 	}
 	return fail(StatusError, CodeError, fmt.Sprintf("gh failed (exit %d)", res.ExitCode))
 }
@@ -242,39 +253,43 @@ type rawCheck struct {
 
 var errMalformed = errors.New("malformed gh response")
 
-// parse decodifica y valida la respuesta. Cualquier incoherencia (JSON roto,
-// número no positivo, fecha inválida, demasiados PRs) es errMalformed: la
-// respuesta entera se descarta.
-func parse(out []byte, target string) ([]report.PR, error) {
+// parse decodifica y valida la respuesta. Un JSON roto, con datos tras el
+// array o con más de PRLimit elementos es errMalformed (se descarta todo). Un
+// PR individual incoherente (campos vacíos o null, estado inesperado, fecha
+// inválida, número repetido, demasiados checks) se omite y se cuenta en skipped.
+func parse(out []byte, target string) (prs []report.PR, skipped int, err error) {
 	dec := json.NewDecoder(bytes.NewReader(out))
-	var raws []rawPR
-	if err := dec.Decode(&raws); err != nil {
-		return nil, errMalformed
+	var items []json.RawMessage
+	if err := dec.Decode(&items); err != nil {
+		return nil, 0, errMalformed
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) { // nada tras el array
-		return nil, errMalformed
+		return nil, 0, errMalformed
 	}
-	if len(raws) > PRLimit {
-		return nil, errMalformed
+	if len(items) > PRLimit {
+		return nil, 0, errMalformed
 	}
 	// Las ramas se comparan en bruto (antes de sanear) para no crear
 	// coincidencias artificiales; el saneado va después.
-	prs := make([]report.PR, 0, len(raws))
+	prs = make([]report.PR, 0, len(items))
 	seen := map[int]bool{}
-	for _, r := range raws {
-		if r.Number <= 0 || seen[r.Number] || len(r.StatusCheckRollup) > maxRollup {
-			return nil, errMalformed
+	for _, it := range items {
+		var r rawPR
+		if json.Unmarshal(it, &r) != nil || r.Number <= 0 || seen[r.Number] || len(r.StatusCheckRollup) > maxRollup {
+			skipped++
+			continue
+		}
+		state, ok := map[string]string{"OPEN": "open", "MERGED": "merged", "CLOSED": "closed"}[r.State]
+		ts, terr := time.Parse(time.RFC3339, r.UpdatedAt)
+		if !ok || terr != nil || r.HeadRefName == "" || r.BaseRefName == "" {
+			skipped++
+			continue
 		}
 		seen[r.Number] = true
-		state, ok := map[string]string{"OPEN": "open", "MERGED": "merged", "CLOSED": "closed"}[r.State]
-		ts, err := time.Parse(time.RFC3339, r.UpdatedAt)
-		if !ok || err != nil || r.HeadRefName == "" || r.BaseRefName == "" {
-			return nil, errMalformed
-		}
 		prs = append(prs, report.PR{
 			Number:         r.Number,
 			Title:          clean(r.Title, maxTitleLen),
-			URL:            cleanURL(r.URL, target, r.Number),
+			URL:            cleanURL(target, r.Number),
 			State:          state,
 			IsDraft:        r.IsDraft,
 			HeadRef:        r.HeadRefName,
@@ -285,7 +300,7 @@ func parse(out []byte, target string) ([]report.PR, error) {
 			UpdatedAt:      ts.UTC().Format(time.RFC3339),
 		})
 	}
-	return prs, nil
+	return prs, skipped, nil
 }
 
 // sanitizeRefs limpia los campos de texto de terceros de los PRs (ramas incluidas)
@@ -306,14 +321,10 @@ func clean(s string, maxLen int) string {
 	return s
 }
 
-// cleanURL conserva la URL de gh solo si es https del repo consultado y no
-// lleva controles; en otro caso la reconstruye desde el slug.
-func cleanURL(u, target string, number int) string {
-	want := fmt.Sprintf("https://%s/pull/%d", target, number)
-	if strings.EqualFold(u, want) && report.TerminalSafe(u) == u {
-		return u
-	}
-	return want
+// cleanURL reconstruye SIEMPRE la URL desde el slug consultado: la de gh no se
+// conserva (evita homógrafos Unicode y URLs ajenas).
+func cleanURL(target string, number int) string {
+	return fmt.Sprintf("https://%s/pull/%d", target, number)
 }
 
 func reviewDecision(s string) *string {
@@ -358,10 +369,14 @@ func checks(rs []rawCheck) string {
 // elige el de menor número (determinista). No recorre cadenas, así que los
 // ciclos (A sobre B y B sobre A) no pueden colgarla; report.StackInfo los
 // detecta al mostrar.
-func Stack(prs []report.PR) {
+//
+// longLived son globs de ramas de larga vida (main, develop, release/*...): un
+// PR cuya rama de cabeza es una de ellas (p. ej. develop -> main) NO puede ser
+// base de pila, o todos los PRs de feature contra develop parecerían apilados.
+func Stack(prs []report.PR, longLived []string) {
 	byHead := map[string]int{} // head_ref -> menor número de PR del mismo repo
 	for _, p := range prs {
-		if p.CrossRepo {
+		if p.CrossRepo || IsLongLived(p.HeadRef, longLived) {
 			continue
 		}
 		if n, ok := byHead[p.HeadRef]; !ok || p.Number < n {
@@ -375,6 +390,16 @@ func Stack(prs []report.PR) {
 		}
 	}
 	sanitizeRefs(prs)
+}
+
+// IsLongLived indica si branch casa con algún glob de longLived.
+func IsLongLived(branch string, longLived []string) bool {
+	for _, g := range longLived {
+		if ok, err := doublestar.Match(g, branch); err == nil && ok {
+			return true
+		}
+	}
+	return false
 }
 
 // CurrentPR devuelve el número del PR abierto del mismo repo cuya rama de

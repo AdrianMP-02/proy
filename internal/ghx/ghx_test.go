@@ -55,7 +55,7 @@ func list(prs ...string) string { return "[" + strings.Join(prs, ",") + "]" }
 
 func TestListInvocationIsTheFixedOne(t *testing.T) {
 	f := newFake(out("[]"), nil)
-	res := ghx.New(f, "github.com").PullRequests(context.Background(), rm("o", "r"))
+	res := ghx.New(f, "github.com", nil).PullRequests(context.Background(), rm("o", "r"))
 	if res.Status != "ok" || res.Err != nil || len(res.PRs) != 0 || res.PRs == nil {
 		t.Fatalf("%+v", res)
 	}
@@ -71,7 +71,7 @@ func TestListInvocationIsTheFixedOne(t *testing.T) {
 
 func TestStackOfThreeAndRoots(t *testing.T) {
 	f := newFake(out(list(pr(43, "c", "b"), pr(41, "a", "main"), pr(42, "b", "a"), pr(50, "solo", "main"))), nil)
-	res := ghx.New(f, "github.com").PullRequests(context.Background(), rm("o", "r"))
+	res := ghx.New(f, "github.com", nil).PullRequests(context.Background(), rm("o", "r"))
 	if res.Status != "ok" || len(res.PRs) != 4 {
 		t.Fatalf("%+v", res)
 	}
@@ -93,7 +93,7 @@ func TestCycleDoesNotHang(t *testing.T) {
 	// A (head a, base b) y B (head b, base a): se apilan mutuamente; y un PR
 	// con base = su propia rama de cabeza no se apila sobre sí mismo.
 	f := newFake(out(list(pr(1, "a", "b"), pr(2, "b", "a"), pr(3, "z", "z"))), nil)
-	res := ghx.New(f, "github.com").PullRequests(context.Background(), rm("o", "r"))
+	res := ghx.New(f, "github.com", nil).PullRequests(context.Background(), rm("o", "r"))
 	if res.Status != "ok" {
 		t.Fatalf("%+v", res)
 	}
@@ -112,7 +112,7 @@ func TestCycleDoesNotHang(t *testing.T) {
 func TestSharedHeadPicksLowestNumberAndForkCannotBeBase(t *testing.T) {
 	fork := `{"number":5,"title":"f","url":"","state":"OPEN","isDraft":false,"headRefName":"feat","baseRefName":"main","isCrossRepository":true,"reviewDecision":"","statusCheckRollup":[],"updatedAt":"2026-12-05T09:00:00Z"}`
 	f := newFake(out(list(pr(9, "feat", "main"), pr(7, "feat", "develop"), fork, pr(10, "x", "feat"))), nil)
-	res := ghx.New(f, "github.com").PullRequests(context.Background(), rm("o", "r"))
+	res := ghx.New(f, "github.com", nil).PullRequests(context.Background(), rm("o", "r"))
 	for _, p := range res.PRs {
 		if p.Number == 10 && (p.StackedOn == nil || *p.StackedOn != 7) {
 			t.Errorf("el PR 10 debe apilarse sobre el 7 (menor número, no el del fork): %v", p.StackedOn)
@@ -144,7 +144,7 @@ func TestFieldMapping(t *testing.T) {
 	 {"number":6,"title":"e","url":"","state":"OPEN","isDraft":false,"headRefName":"h6","baseRefName":"main","isCrossRepository":false,"reviewDecision":"",
 	  "statusCheckRollup":[{"__typename":"StatusContext","state":"PENDING"}],"updatedAt":"2026-12-05T09:00:00Z"}
 	]`
-	res := ghx.New(newFake(out(doc), nil), "github.com").PullRequests(context.Background(), rm("o", "r"))
+	res := ghx.New(newFake(out(doc), nil), "github.com", nil).PullRequests(context.Background(), rm("o", "r"))
 	if res.Status != "ok" || len(res.PRs) != 5 {
 		t.Fatalf("%+v", res)
 	}
@@ -152,7 +152,7 @@ func TestFieldMapping(t *testing.T) {
 	if p[0].Checks != "failing" || !p[0].IsDraft || *p[0].ReviewDecision != "changes_requested" || p[0].UpdatedAt != "2026-12-05T09:00:00Z" || p[0].State != "open" {
 		t.Errorf("p1 %+v", p[0])
 	}
-	if p[0].URL != "https://github.com/O/R/pull/1" { // coincide sin distinguir mayúsculas
+	if p[0].URL != "https://github.com/o/r/pull/1" { // siempre reconstruida, nunca la de gh
 		t.Errorf("url %q", p[0].URL)
 	}
 	if p[1].Checks != "pending" || *p[1].ReviewDecision != "approved" || p[1].URL != "https://github.com/o/r/pull/2" {
@@ -167,7 +167,7 @@ func TestFieldMapping(t *testing.T) {
 	if p[4].Checks != "pending" {
 		t.Errorf("p6 %+v", p[4])
 	}
-	if res2 := ghx.New(newFake(out(list(pr(1, "a", "b"))), nil), "github.com").PullRequests(context.Background(), rm("o", "r")); res2.PRs[0].Checks != "none" {
+	if res2 := ghx.New(newFake(out(list(pr(1, "a", "b"))), nil), "github.com", nil).PullRequests(context.Background(), rm("o", "r")); res2.PRs[0].Checks != "none" {
 		t.Errorf("sin checks: %+v", res2.PRs[0])
 	}
 }
@@ -175,7 +175,7 @@ func TestFieldMapping(t *testing.T) {
 func TestUntrustedTextIsSanitized(t *testing.T) {
 	title := "ev\\u001b]52;c;QUJD\\u0007il \\u202eexe.txt\\u2066 x\\u001b[31mred"
 	doc := fmt.Sprintf(`[{"number":1,"title":"%s","url":"","state":"OPEN","isDraft":false,"headRefName":"fe\u001b[2Jat\u202e","baseRefName":"ma\u0007in","isCrossRepository":false,"reviewDecision":"","statusCheckRollup":[],"updatedAt":"2026-12-05T09:00:00Z"}]`, title)
-	res := ghx.New(newFake(out(doc), nil), "github.com").PullRequests(context.Background(), rm("o", "r"))
+	res := ghx.New(newFake(out(doc), nil), "github.com", nil).PullRequests(context.Background(), rm("o", "r"))
 	if res.Status != "ok" || len(res.PRs) != 1 {
 		t.Fatalf("%+v", res)
 	}
@@ -192,7 +192,7 @@ func TestUntrustedTextIsSanitized(t *testing.T) {
 
 func TestLongTitleTruncated(t *testing.T) {
 	doc := fmt.Sprintf(`[{"number":1,"title":%q,"url":"","state":"OPEN","isDraft":false,"headRefName":"a","baseRefName":"b","isCrossRepository":false,"reviewDecision":"","statusCheckRollup":[],"updatedAt":"2026-12-05T09:00:00Z"}]`, strings.Repeat("é", 5000))
-	res := ghx.New(newFake(out(doc), nil), "github.com").PullRequests(context.Background(), rm("o", "r"))
+	res := ghx.New(newFake(out(doc), nil), "github.com", nil).PullRequests(context.Background(), rm("o", "r"))
 	if n := len([]rune(res.PRs[0].Title)); n != 257 {
 		t.Errorf("título de %d runas", n)
 	}
@@ -200,29 +200,72 @@ func TestLongTitleTruncated(t *testing.T) {
 
 func TestMalformedOutputs(t *testing.T) {
 	good := pr(1, "a", "b")
-	cases := map[string]string{
+	// Respuesta rota entera: se descarta todo.
+	whole := map[string]string{
 		"no json":        "<html>nope</html>",
 		"vacío":          "",
 		"objeto":         `{"number":1}`,
 		"truncado":       `[{"number":1,"title":"x"`,
 		"datos tras":     "[]" + "garbage",
 		"dos arrays":     "[][]",
-		"número cero":    strings.Replace(list(good), `"number":1`, `"number":0`, 1),
-		"duplicado":      list(good, good),
-		"estado raro":    strings.Replace(list(good), `"OPEN"`, `"WAT"`, 1),
-		"fecha rota":     strings.Replace(list(good), `2026-12-05T09:00:00Z`, `ayer`, 1),
-		"rama vacía":     strings.Replace(list(good), `"headRefName":"a"`, `"headRefName":""`, 1),
-		"tipo erróneo":   strings.Replace(list(good), `"number":1`, `"number":"uno"`, 1),
 		"demasiados PRs": "[" + strings.Repeat(good+",", ghx.PRLimit) + good + "]",
 	}
-	for name, doc := range cases {
-		res := ghx.New(newFake(out(doc), nil), "github.com").PullRequests(context.Background(), rm("o", "r"))
+	for name, doc := range whole {
+		res := ghx.New(newFake(out(doc), nil), "github.com", nil).PullRequests(context.Background(), rm("o", "r"))
 		if res.Status != "error" || res.Err == nil || res.Err.Code != ghx.CodeMalformed || len(res.PRs) != 0 || res.PRs == nil {
 			t.Errorf("%s: %+v", name, res)
 		}
 		if res.Err != nil && strings.Contains(res.Err.Message, "html") {
 			t.Errorf("%s: el mensaje copia la salida de gh: %q", name, res.Err.Message)
 		}
+	}
+	// Un PR malformado se omite: el estado sigue ok y hay error parcial gh_malformed.
+	bad := map[string]string{
+		"número cero":  strings.Replace(pr(2, "a", "b"), `"number":2`, `"number":0`, 1),
+		"duplicado":    good,
+		"estado raro":  strings.Replace(pr(2, "a", "b"), `"OPEN"`, `"WAT"`, 1),
+		"fecha rota":   strings.Replace(pr(2, "a", "b"), `2026-12-05T09:00:00Z`, `ayer`, 1),
+		"rama vacía":   strings.Replace(pr(2, "a", "b"), `"headRefName":"a"`, `"headRefName":""`, 1),
+		"rama null":    strings.Replace(pr(2, "a", "b"), `"baseRefName":"b"`, `"baseRefName":null`, 1),
+		"tipo erróneo": strings.Replace(pr(2, "a", "b"), `"number":2`, `"number":"dos"`, 1),
+		"no es objeto": `"texto"`,
+		"muchos checks": strings.Replace(pr(2, "a", "b"), `"statusCheckRollup":[]`,
+			`"statusCheckRollup":[`+strings.TrimSuffix(strings.Repeat(`{"status":"COMPLETED","conclusion":"SUCCESS"},`, 1001), ",")+`]`, 1),
+	}
+	for name, badPR := range bad {
+		res := ghx.New(newFake(out(list(good, badPR, pr(3, "c", "main"))), nil), "github.com", nil).PullRequests(context.Background(), rm("o", "r"))
+		if res.Status != "ok" || len(res.PRs) != 2 || res.PRs[0].Number != 1 || res.PRs[1].Number != 3 {
+			t.Errorf("%s: %+v", name, res)
+			continue
+		}
+		if res.Err == nil || res.Err.Code != ghx.CodeMalformed || !strings.Contains(res.Err.Message, "1 malformed PR(s)") {
+			t.Errorf("%s: err=%+v", name, res.Err)
+		}
+	}
+}
+
+func TestLongLivedBranchesAreNotStackBases(t *testing.T) {
+	long := []string{"main", "develop", "release/*"}
+	// gitflow: develop->main (1), feature->develop (2), feature2->release/1.0 (4), release/1.0->main (3).
+	flow := list(pr(1, "develop", "main"), pr(2, "feature", "develop"), pr(3, "release/1.0", "main"), pr(4, "feature2", "release/1.0"))
+	res := ghx.New(newFake(out(flow), nil), "github.com", long).PullRequests(context.Background(), rm("o", "r"))
+	for _, p := range res.PRs {
+		if p.StackedOn != nil {
+			t.Errorf("PR %d no debe estar apilado: %d", p.Number, *p.StackedOn)
+		}
+	}
+	// Sin la lista, sí lo estarían (comportamiento anterior).
+	res = ghx.New(newFake(out(flow), nil), "github.com", nil).PullRequests(context.Background(), rm("o", "r"))
+	if res.PRs[1].StackedOn == nil || *res.PRs[1].StackedOn != 1 {
+		t.Errorf("sin lista el PR 2 se apila sobre el 1: %v", res.PRs[1].StackedOn)
+	}
+	// Pila real: feat-a -> main, feat-b -> feat-a.
+	res = ghx.New(newFake(out(list(pr(10, "feat-a", "main"), pr(11, "feat-b", "feat-a"))), nil), "github.com", long).PullRequests(context.Background(), rm("o", "r"))
+	if res.PRs[0].StackedOn != nil || res.PRs[1].StackedOn == nil || *res.PRs[1].StackedOn != 10 {
+		t.Errorf("pila real: %+v", res.PRs)
+	}
+	if !ghx.IsLongLived("hotfix/x", []string{"hotfix/*"}) || ghx.IsLongLived("feat/x", []string{"main", "hotfix/*"}) || ghx.IsLongLived("x", []string{"[bad"}) {
+		t.Error("IsLongLived")
 	}
 }
 
@@ -231,8 +274,8 @@ func TestLimitReachedIsFlagged(t *testing.T) {
 	for i := 1; i <= ghx.PRLimit; i++ {
 		prs = append(prs, pr(i, fmt.Sprintf("b%d", i), "main"))
 	}
-	res := ghx.New(newFake(out(list(prs...)), nil), "github.com").PullRequests(context.Background(), rm("o", "r"))
-	if res.Status != "ok" || len(res.PRs) != ghx.PRLimit || res.Err == nil || !strings.Contains(res.Err.Message, "limit") {
+	res := ghx.New(newFake(out(list(prs...)), nil), "github.com", nil).PullRequests(context.Background(), rm("o", "r"))
+	if res.Status != "ok" || len(res.PRs) != ghx.PRLimit || res.Err == nil || res.Err.Code != ghx.CodeTruncated || !strings.Contains(res.Err.Message, "limit") {
 		t.Errorf("%s %d %+v", res.Status, len(res.PRs), res.Err)
 	}
 }
@@ -255,13 +298,15 @@ func TestFailureClassification(t *testing.T) {
 		{"dns", fail(1, "Get \"https://api.github.com\": dial tcp: lookup api.github.com: no such host"), nil, "offline", ghx.CodeNetwork},
 		{"repo inexistente", fail(1, "GraphQL: Could not resolve to a Repository with the name 'o/r'. (repository)"), nil, "error", ghx.CodeError},
 		{"otro", fail(1, "boom ghp_abcdefghijklmnopqrstuvwxyz0123456789 /home/u/x"), nil, "error", ghx.CodeError},
+		{"repo llamado gh_token", fail(1, "GraphQL: Could not resolve to a Repository with the name 'o/gh_token'. (repository)"), nil, "error", ghx.CodeError},
+		{"404 con gh_token", fail(1, "HTTP 404: Not Found (https://api.github.com/repos/o/gh_token)"), nil, "error", ghx.CodeError},
 		{"sin gh", runner.Result{}, fmt.Errorf("%w: gh", runner.ErrToolMissing), "gh_missing", ghx.CodeMissing},
 		{"timeout", runner.Result{}, fmt.Errorf("%w after 1s", runner.ErrTimeout), "error", ghx.CodeTimeout},
 		{"salida enorme", runner.Result{}, runner.ErrOutputLimit, "error", ghx.CodeOutputLimit},
 		{"no arranca", runner.Result{}, errors.New("fork/exec /home/u/secret: boom"), "error", ghx.CodeError},
 	}
 	for _, c := range cases {
-		res := ghx.New(newFake(c.res, c.err), "github.com").PullRequests(context.Background(), rm("o", "r"))
+		res := ghx.New(newFake(c.res, c.err), "github.com", nil).PullRequests(context.Background(), rm("o", "r"))
 		if res.Status != c.status || res.Err == nil || res.Err.Code != c.code || len(res.PRs) != 0 || res.PRs == nil {
 			t.Errorf("%s: %+v err=%+v", c.name, res, res.Err)
 			continue
@@ -277,7 +322,7 @@ func TestFailureClassification(t *testing.T) {
 
 func TestNotGitHubNeverCallsGH(t *testing.T) {
 	f := newFake(out("[]"), nil)
-	c := ghx.New(f, "github.com")
+	c := ghx.New(f, "github.com", nil)
 	for _, r := range []*report.Remote{
 		nil,
 		{Name: "origin", Host: "evil.example", Owner: "o", Repo: "r"},
@@ -299,7 +344,7 @@ func TestNotGitHubNeverCallsGH(t *testing.T) {
 
 func TestConfiguredHostIsAllowed(t *testing.T) {
 	f := newFake(out("[]"), nil)
-	c := ghx.New(f, "GHE.example.com")
+	c := ghx.New(f, "GHE.example.com", nil)
 	res := c.PullRequests(context.Background(), &report.Remote{Name: "origin", Host: "ghe.example.com", Owner: "o", Repo: "r"})
 	if res.Status != "ok" || strings.Join(f.reqs[0].Args[2:4], " ") != "-R ghe.example.com/o/r" {
 		t.Errorf("%+v %v", res, f.reqs)
@@ -311,7 +356,7 @@ func TestConfiguredHostIsAllowed(t *testing.T) {
 
 func TestCacheAndDedupAcrossPathsAndConcurrency(t *testing.T) {
 	f := newFake(out(list(pr(1, "a", "main"))), nil)
-	c := ghx.New(f, "github.com")
+	c := ghx.New(f, "github.com", nil)
 	var wg sync.WaitGroup
 	for i := range 16 {
 		wg.Add(1)
@@ -344,7 +389,7 @@ func TestCacheAndDedupAcrossPathsAndConcurrency(t *testing.T) {
 
 func TestFailureIsCachedToo(t *testing.T) {
 	f := newFake(runner.Result{ExitCode: 4, Stderr: []byte("gh auth login")}, nil)
-	c := ghx.New(f, "github.com")
+	c := ghx.New(f, "github.com", nil)
 	for range 3 {
 		if res := c.PullRequests(context.Background(), rm("o", "r")); res.Status != "gh_unauthenticated" {
 			t.Fatalf("%+v", res)

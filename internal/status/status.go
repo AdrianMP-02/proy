@@ -37,6 +37,9 @@ type Options struct {
 	GitHubHost string
 	// GitHubDisabled ([github].enabled = false): no se invoca gh nunca.
 	GitHubDisabled bool
+	// LongLivedBranches ([github].long_lived_branches): globs de ramas que no
+	// pueden ser base de una pila.
+	LongLivedBranches []string
 	// Offline: no se invoca gh; github.status = offline.
 	Offline bool
 	// Concurrency: 0 = min(GOMAXPROCS, MaxConcurrency); nunca mayor que eso.
@@ -59,7 +62,7 @@ func (o Options) Workers() int {
 // se registra en sus errors; solo la cancelación del contexto devuelve error.
 func Build(ctx context.Context, repos []discover.Repo, opts Options) ([]report.Repo, error) {
 	out := make([]report.Repo, len(repos))
-	opts.gh = ghx.New(opts.Runner, opts.GitHubHost)
+	opts.gh = ghx.New(opts.Runner, opts.GitHubHost, opts.LongLivedBranches)
 	idx := make(chan int)
 	var wg sync.WaitGroup
 	for range min(opts.Workers(), max(len(repos), 1)) {
