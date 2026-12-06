@@ -1,0 +1,12 @@
+# Código 2: error de uso.
+exec sh -c 'proy status --bogus 2>/dev/null; echo code=$?'
+stdout 'code=2'
+exec sh -c 'proy nope 2>/dev/null; echo code=$?'
+stdout 'code=2'
+exec sh -c 'proy doctor --fail-on extreme --root $WORK/repos 2>/dev/null; echo code=$?'
+stdout 'code=2'
+# Código 0 con salida válida.
+exec sh -c 'proy status --json --root $WORK/repos >/dev/null 2>&1; echo code=$?'
+stdout 'code=0'
+
+-- repos/.keep --

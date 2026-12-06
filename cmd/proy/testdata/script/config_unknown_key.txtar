@@ -1,0 +1,17 @@
+# Una clave desconocida en la config da código 2 y no se emite JSON.
+exec sh -c 'proy status --json --config $WORK/bad.toml 2>err.txt; echo code=$?'
+stdout 'code=2'
+! stdout '"schema_version"'
+exec cat err.txt
+stdout 'unknown key "bogus"'
+
+# También en [scan].
+exec sh -c 'proy status --config $WORK/bad2.toml 2>/dev/null; echo code=$?'
+stdout 'code=2'
+
+-- bad.toml --
+config_version = 1
+bogus = true
+-- bad2.toml --
+[scan]
+rootz = ["x"]
