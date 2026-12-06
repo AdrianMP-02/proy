@@ -5,10 +5,7 @@
 package report
 
 // SchemaVersion es la versión del esquema JSON ("MAJOR.MINOR", ADR-0002 §1).
-//
-// Historial: 1.0 inicial; 1.1 (hito 2) añade github.status = "not_checked" (PRs
-// aún no consultados) y permite last_commit = null en repos sin commits.
-const SchemaVersion = "1.1"
+const SchemaVersion = "1.0"
 
 // Valores de Kind.
 const (
@@ -77,7 +74,9 @@ type PR struct {
 
 // GitHub agrupa el estado de GitHub de un repo.
 type GitHub struct {
-	Status string `json:"status" jsonschema:"enum=ok,enum=not_github,enum=gh_missing,enum=gh_unauthenticated,enum=offline,enum=error,enum=not_checked"`
+	// Status es un conjunto ABIERTO (ADR-0002 §1): los consumidores deben
+	// tolerar valores desconocidos.
+	Status string `json:"status" jsonschema:"example=ok,example=not_github,example=gh_missing,example=gh_unauthenticated,example=offline,example=error,example=not_checked" jsonschema_description:"Open set: consumers must tolerate unknown values. Known: ok, not_github, gh_missing, gh_unauthenticated, offline, error, not_checked (PRs not queried yet)."`
 	PRs    []PR   `json:"prs"`
 }
 
@@ -86,7 +85,7 @@ type Repo struct {
 	Path       string      `json:"path" sanitize:"identity"`
 	Name       string      `json:"name" sanitize:"identity"`
 	Branch     *string     `json:"branch" jsonschema:"oneof_type=string;null"`
-	Head       string      `json:"head"`
+	Head       *string     `json:"head" jsonschema:"oneof_type=string;null"`
 	Detached   bool        `json:"detached"`
 	Upstream   *string     `json:"upstream" jsonschema:"oneof_type=string;null"`
 	Ahead      *int        `json:"ahead" jsonschema:"oneof_type=integer;null"`

@@ -2,7 +2,7 @@
 # esquema v1, solo JSON en stdout y código 0.
 mkdir empty/plain
 exec proy status --json --root $WORK/empty
-stdout '"schema_version": "1.1"'
+stdout '"schema_version": "1.0"'
 stdout '"kind": "status"'
 stdout '"repos": \[\]'
 ! stdout 'warning'
