@@ -8,6 +8,9 @@ const (
 	ExitUsage    = 2 // error de uso o de configuración
 	ExitPartial  = 3 // algún repo o check terminó en error, pero hay salida válida
 	ExitTotal    = 4 // fallo total: ningún repo procesado
+
+	// ExitInterrupted es la convención de shell para SIGINT/SIGTERM/SIGHUP (128+2).
+	ExitInterrupted = 130
 )
 
 // priority: mayor valor = gana. 2 > 4 > 3 > 1 > 0.

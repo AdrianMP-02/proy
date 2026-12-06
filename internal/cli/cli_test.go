@@ -2,7 +2,9 @@ package cli_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,7 +49,7 @@ func newHarness(t *testing.T, gitVersion string) *harness {
 		Resolve: func(runner.ResolveOptions) runner.Resolved {
 			return runner.Resolved{Paths: map[runner.Tool]string{runner.Git: "/usr/bin/git"}, Problems: map[runner.Tool]error{}}
 		},
-		NewRunner: func(runner.Resolved, time.Duration) runner.Runner { return fake },
+		NewRunner: func(runner.Resolved, time.Duration, []string) runner.Runner { return fake },
 	}
 	return h
 }
@@ -270,13 +272,63 @@ func TestVersionAndMain(t *testing.T) {
 }
 
 func TestMainWithRealRunnerAndRoot(t *testing.T) {
+	// Solo se omite si git no está instalado; cualquier otro fallo es real.
+	if res := runner.Resolve(runner.ResolveOptions{Tools: []runner.Tool{runner.Git}}); errors.Is(res.Problems[runner.Git], runner.ErrToolMissing) {
+		t.Skip("git no está instalado")
+	}
 	root := t.TempDir()
 	var out, errb bytes.Buffer
 	code := cli.Main([]string{"status", "--json", "--root", root}, &out, &errb)
 	if code != 0 {
-		t.Skipf("entorno sin git utilizable (exit %d): %s", code, errb.String())
+		t.Fatalf("exit %d: %s", code, errb.String())
 	}
 	if err := schematest.Validate(report.KindStatus, out.Bytes()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type ctxRunner struct{}
+
+func (ctxRunner) Run(ctx context.Context, _ runner.Request) (runner.Result, error) {
+	return runner.Result{}, ctx.Err()
+}
+
+// BAJO-1: una cancelación (SIGINT/SIGTERM/SIGHUP) sale con 130, no como error de uso.
+func TestCancellationExits130(t *testing.T) {
+	h := newHarness(t, goodGit)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	h.app.Ctx = ctx
+	h.app.NewRunner = func(runner.Resolved, time.Duration, []string) runner.Runner { return ctxRunner{} }
+	if code := h.run("status", "--root", h.cwd); code != cli.ExitInterrupted {
+		t.Fatalf("exit %d, quiero 130", code)
+	}
+	if !strings.Contains(h.stderr.String(), "interrupted") {
+		t.Errorf("stderr: %q", h.stderr)
+	}
+}
+
+// BAJO-3: el aviso de «sin configuración» solo sale si no se cargó ningún fichero.
+func TestDefaultRootMessageDependsOnLoadedFile(t *testing.T) {
+	h := newHarness(t, goodGit)
+	h.writeConfig(t, "config_version = 1\n")
+	if code := h.run("status", "--json"); code != 0 {
+		t.Fatal(code)
+	}
+	if strings.Contains(h.stderr.String(), "no configuration found") || !strings.Contains(h.stderr.String(), "no roots or repos configured") {
+		t.Errorf("stderr: %q", h.stderr)
+	}
+}
+
+// BAJO-2: los avisos pasan por Sanitize.
+func TestWarningsAreSanitized(t *testing.T) {
+	h := newHarness(t, goodGit)
+	secret := "ghp_" + strings.Repeat("Ab1", 12)
+	h.writeConfig(t, "[scan]\nroots = [\"/no/existe/"+secret+"\"]\n")
+	if code := h.run("status", "--json"); code != 0 {
+		t.Fatalf("%d %s", code, h.stderr)
+	}
+	if !strings.Contains(h.stderr.String(), "skipped") || strings.Contains(h.stderr.String(), "Ab1Ab1") {
+		t.Errorf("aviso sin sanear: %q", h.stderr)
 	}
 }
