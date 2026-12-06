@@ -3,10 +3,9 @@ exec sh -c 'proy doctor --json --config $WORK/tok.toml >out.txt 2>err.txt; echo 
 stdout 'code=2'
 exec cat err.txt
 stdout 'credentials are never read'
-! stdout 'ghp_'
-! stdout 'TOPSECRET'
+! stdout 'not-a-secret'
 exec cat out.txt
 ! stdout .
 
 -- tok.toml --
-token = "ghp_TOPSECRET0123456789"
+token = "not-a-secret"

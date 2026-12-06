@@ -67,9 +67,6 @@ func (a *App) defaults() {
 	if a.Cwd == nil {
 		a.Cwd = os.Getwd
 	}
-	if a.UserConfigDir == nil {
-		a.UserConfigDir = os.UserConfigDir
-	}
 	if a.Resolve == nil {
 		a.Resolve = runner.Resolve
 	}
