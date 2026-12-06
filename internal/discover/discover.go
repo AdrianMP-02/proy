@@ -14,6 +14,7 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 
+	"github.com/AdrianMP-02/proy/internal/pathglob"
 	"github.com/AdrianMP-02/proy/internal/report"
 )
 
@@ -25,7 +26,8 @@ var ErrTooManyRepos = fmt.Errorf("more than %d repositories found; narrow the sc
 
 // Códigos de error por repo.
 const (
-	CodeUnsafeGitdir = "unsafe_gitdir"
+	CodeUnsafeGitdir  = "unsafe_gitdir"
+	CodeInvalidGitdir = "invalid_gitdir"
 )
 
 // Options configura Find. Las rutas deben ser absolutas.
@@ -61,6 +63,10 @@ type finder struct {
 
 // Find recorre raíces y repos sueltos.
 func Find(opts Options) (Result, error) {
+	// Los globs absolutos casan contra rutas canónicas: se resuelve el prefijo
+	// literal de cada uno (symlinks en la ruta configurada).
+	opts.Ignore = canonGlobs(opts.Ignore)
+	opts.Exclude = canonGlobs(opts.Exclude)
 	f := &finder{opts: opts, seen: map[string]bool{}}
 	for _, root := range opts.Roots {
 		real, err := canonicalDir(root)
@@ -88,6 +94,14 @@ func Find(opts Options) (Result, error) {
 	}
 	sort.Slice(f.out, func(i, j int) bool { return f.out[i].Path < f.out[j].Path })
 	return Result{Repos: f.out, Warnings: f.warns}, nil
+}
+
+func canonGlobs(in []string) []string {
+	out := make([]string, len(in))
+	for i, g := range in {
+		out[i] = pathglob.Canonical(g)
+	}
+	return out
 }
 
 func unwrap(err error) error {
@@ -170,6 +184,9 @@ func (f *finder) visit(dir string) (bool, error) {
 	repo := Repo{Path: dir, Name: filepath.Base(dir), Errors: []report.RepoError{}}
 	switch {
 	case fi.IsDir():
+		if !hasGitDirLayout(filepath.Join(dir, ".git"), true) {
+			repo.Errors = append(repo.Errors, report.RepoError{Code: CodeInvalidGitdir, Message: ".git is not a valid git directory"})
+		}
 	case fi.Mode().IsRegular():
 		if err := validateGitFile(dir); err != nil {
 			repo.Errors = append(repo.Errors, report.RepoError{Code: CodeUnsafeGitdir, Message: err.Error()})
@@ -179,6 +196,26 @@ func (f *finder) visit(dir string) (bool, error) {
 	}
 	f.out = append(f.out, repo)
 	return true, nil
+}
+
+// hasGitDirLayout comprueba la estructura mínima de un directorio git: HEAD
+// (fichero regular) y, si full, también objects/ y refs/. Un `.git` vacío o
+// inventado no se acepta.
+func hasGitDirLayout(dir string, full bool) bool {
+	fi, err := os.Lstat(filepath.Join(dir, "HEAD"))
+	if err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	if !full {
+		return true
+	}
+	for _, sub := range []string{"objects", "refs"} {
+		fi, err := os.Lstat(filepath.Join(dir, sub))
+		if err != nil || !fi.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 func readSmall(path string) (string, error) {
@@ -231,6 +268,9 @@ func validateGitFile(repoDir string) error {
 		return errUnsafe
 	}
 	if within(resolved, repoReal) {
+		if !hasGitDirLayout(resolved, true) {
+			return errors.New(".git file points to something that is not a git directory")
+		}
 		return nil
 	}
 	// Worktree legítimo.
@@ -250,6 +290,21 @@ func validateGitFile(repoDir string) error {
 	wantReal, err2 := filepath.EvalSymlinks(commonGit)
 	if err1 != nil || err2 != nil || commonReal != wantReal {
 		return errUnsafe
+	}
+	if !hasGitDirLayout(resolved, false) || !hasGitDirLayout(commonReal, true) {
+		return errors.New("worktree administrative directory is not valid")
+	}
+	// El worktree debe apuntar de vuelta a este repo (<repo>/.git).
+	back, err := readSmall(filepath.Join(resolved, "gitdir"))
+	if err != nil || back == "" {
+		return errUnsafe
+	}
+	if !filepath.IsAbs(back) {
+		back = filepath.Join(resolved, back)
+	}
+	backReal, err := filepath.EvalSymlinks(back)
+	if err != nil || backReal != filepath.Join(repoReal, ".git") {
+		return errors.New("worktree does not point back to this repository")
 	}
 	return nil
 }

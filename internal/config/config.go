@@ -18,6 +18,7 @@ import (
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/AdrianMP-02/proy/internal/pathglob"
 	"github.com/AdrianMP-02/proy/internal/report"
 )
 
@@ -368,7 +369,7 @@ func (c *Config) normalize(home string, cwd func() (string, error)) error {
 			if !doublestar.ValidatePattern(g) {
 				return nil, invalid("invalid glob %q in %s", g, name)
 			}
-			out = append(out, g)
+			out = append(out, pathglob.Canonical(g))
 		}
 		return out, nil
 	}
