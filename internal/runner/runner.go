@@ -95,9 +95,12 @@ func (r *Real) Run(ctx context.Context, req Request) (Result, error) {
 	return r.exec(ctx, req, extra)
 }
 
-// falseCmd es absoluto a propósito: el valor neutralizado no debe resolverse
-// por PATH (un `false` plantado en el repo no puede secuestrarlo).
-const falseCmd = "/bin/false"
+// falseCmd es absoluto y existe en todos los unix: /dev/null no es ejecutable,
+// así que el shell falla con "permission denied" (el filtro no obligatorio
+// cae al contenido sin filtrar) y no depende de PATH ni de /bin/false, que no
+// existe en macOS (coherente con gpg.*). Un `false` plantado en el repo no puede
+// secuestrarlo.
+const falseCmd = "/dev/null"
 
 // filterRegexp enumera los drivers filter.* del repo (T02.2).
 const filterRegexp = `^filter\..*\.(clean|smudge|process)$`
@@ -120,14 +123,32 @@ func (r *Real) filterOverrides(ctx context.Context, dir string) ([]ConfigPair, e
 	}
 	res, err := r.exec(ctx, Request{Tool: Git, Dir: dir, Args: []string{"config", "--show-scope", "--get-regexp", "-z", filterRegexp}}, nil)
 	if err != nil {
-		return nil, fmt.Errorf("enumerating filter drivers: %w", err)
+		// Cancelación del llamador, timeout y límite de salida conservan su error.
+		if errors.Is(err, ErrTimeout) || errors.Is(err, ErrOutputLimit) || ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: enumerating filter drivers: %w", ErrUnsafeFilter, err)
 	}
 	if res.ExitCode != 0 && res.ExitCode != 1 { // 1 = sin coincidencias
-		return nil, fmt.Errorf("enumerating filter drivers: git exited %d: %s", res.ExitCode, res.SafeStderr())
+		return nil, &FilterEnumError{ExitCode: res.ExitCode, Stderr: res.SafeStderr()}
 	}
 	e.pairs, e.done = FilterOverridesFromConfig(res.Stdout), true
 	return e.pairs, nil
 }
+
+// FilterEnumError es el fallo de la enumeración de drivers (git config salió
+// con error, p. ej. propietario dudoso). Equivale a ErrUnsafeFilter.
+type FilterEnumError struct {
+	ExitCode int
+	Stderr   string // ya saneado y truncado
+}
+
+func (e *FilterEnumError) Error() string {
+	return fmt.Sprintf("%s: enumerating filter drivers: git exited %d: %s", ErrUnsafeFilter, e.ExitCode, e.Stderr)
+}
+
+// Unwrap hace que errors.Is(err, ErrUnsafeFilter) sea cierto.
+func (e *FilterEnumError) Unwrap() error { return ErrUnsafeFilter }
 
 // FilterOverridesFromConfig interpreta la salida de
 // `git config --show-scope --get-regexp -z` y devuelve, para cada driver de
