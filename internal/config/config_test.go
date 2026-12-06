@@ -405,3 +405,29 @@ func TestOfflineFromFileAndPrecedence(t *testing.T) {
 		t.Fatal("offline no booleano debe ser error de configuración")
 	}
 }
+
+func TestLongLivedBranches(t *testing.T) {
+	opts, _ := setup(t, "")
+	cfg, err := config.Load(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"main", "master", "develop", "dev", "staging", "release/*", "hotfix/*"}
+	if strings.Join(cfg.GitHub.LongLivedBranches, ",") != strings.Join(want, ",") {
+		t.Errorf("por defecto: %v", cfg.GitHub.LongLivedBranches)
+	}
+	opts, _ = setup(t, "[github]\nlong_lived_branches = [\"trunk\", \"rel-*\"]\n")
+	if cfg, err = config.Load(opts); err != nil || len(cfg.GitHub.LongLivedBranches) != 2 || cfg.GitHub.LongLivedBranches[0] != "trunk" {
+		t.Fatalf("%v %+v", err, cfg.GitHub)
+	}
+	for _, bad := range []string{`[""]`, `["[bad"]`, `["a\u0007b"]`, `["` + strings.Repeat("x", 300) + `"]`} {
+		opts, _ = setup(t, "[github]\nlong_lived_branches = "+bad+"\n")
+		if _, err := config.Load(opts); err == nil || !errors.Is(err, config.ErrInvalid) {
+			t.Errorf("%q debe ser inválido: %v", bad, err)
+		}
+	}
+	opts, _ = setup(t, "[github]\nlong_lived = [\"x\"]\n")
+	if _, err := config.Load(opts); err == nil {
+		t.Error("clave desconocida debe dar error")
+	}
+}

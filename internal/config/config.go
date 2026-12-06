@@ -60,6 +60,9 @@ type Scan struct {
 type GitHub struct {
 	Enabled bool   `toml:"enabled"`
 	Host    string `toml:"host"`
+	// LongLivedBranches son globs de ramas de larga vida: un PR cuya rama de
+	// cabeza casa con alguno no puede ser base de una pila.
+	LongLivedBranches []string `toml:"long_lived_branches"`
 }
 
 // Deps es la sección [deps] (ADR-0003 T05/T06 y §C). Aún sin uso en el hito 1.
@@ -104,7 +107,7 @@ func Defaults() Config {
 			Repos:    []string{},
 			Ignore:   []string{},
 		},
-		GitHub: GitHub{Enabled: true, Host: "github.com"},
+		GitHub: GitHub{Enabled: true, Host: "github.com", LongLivedBranches: []string{"main", "master", "develop", "dev", "staging", "release/*", "hotfix/*"}},
 		Deps:   Deps{TrustedRepos: []string{}, OSV: "auto", OSVAllowPrivate: []string{}},
 		Doctor: Doctor{Checks: append([]string(nil), KnownChecks...), FailOn: "none", TimeoutSeconds: 60},
 	}
@@ -331,6 +334,14 @@ func (c *Config) normalize(home string, cwd func() (string, error)) error {
 	if !hostRe.MatchString(c.GitHub.Host) {
 		return invalid("github.host must be a plain host name")
 	}
+	if len(c.GitHub.LongLivedBranches) > 100 {
+		return invalid("github.long_lived_branches takes at most 100 patterns")
+	}
+	for _, g := range c.GitHub.LongLivedBranches {
+		if g == "" || len(g) > 255 || hasControl(g) || !doublestar.ValidatePattern(g) {
+			return invalid("github.long_lived_branches: invalid pattern %q", g)
+		}
+	}
 	if !oneOf(c.Deps.OSV, osvModes) {
 		return invalid("deps.osv must be one of %s", strings.Join(osvModes, ", "))
 	}
@@ -425,4 +436,8 @@ func (c *Config) IsTrusted(repo string) bool {
 // OSVAllowedPrivate indica si osv_allow_private cubre el repo (ADR-0003 §C).
 func (c *Config) OSVAllowedPrivate(repo string) bool {
 	return MatchAny(c.Deps.OSVAllowPrivate, pathglob.Canonical(repo))
+}
+
+func hasControl(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return r < ' ' || r == 0x7f }) >= 0
 }
