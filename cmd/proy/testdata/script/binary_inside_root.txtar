@@ -1,0 +1,11 @@
+# T09: un git que vive dentro de una raíz escaneada se rechaza.
+chmod 755 repos/bin/git
+env PATH=$WORK/repos/bin:$PATH
+exec sh -c 'proy status --json --root $WORK/repos >out.txt 2>err.txt; echo code=$?'
+stdout 'code=2'
+exec cat err.txt
+stdout 'inside scanned root'
+
+-- repos/bin/git --
+#!/bin/sh
+echo "git version 2.99.0"
