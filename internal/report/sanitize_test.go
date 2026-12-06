@@ -146,12 +146,23 @@ func TestRedactUserinfoNpmScopeVsPassword(t *testing.T) {
 			t.Errorf("sobre-redacta %q -> %q", k, got)
 		}
 	}
-	// Con userinfo antes y "@" en la ruta: se redacta el userinfo y se conserva host y ruta.
-	if got := report.Sanitize("https://u:SECRET@host/@types/node@1.0"); got != "https://***@host/@types/node@1.0" {
+	// Userinfo con ":" y otra "@" más adelante: se sobre-redacta hasta la última "@".
+	if got := report.Sanitize("https://u:SECRET@host/@types/node@1.0"); got != "https://***@1.0" {
 		t.Errorf("userinfo + ruta scoped: %q", got)
 	}
+	if got := report.Sanitize("https://u:p@a/ss@host/x"); got != "https://***@host/x" {
+		t.Errorf("u:p@a/ss@host: %q", got)
+	}
+	// Con userinfo sin "@" extra en la ruta se conserva host y ruta.
+	if got := report.Sanitize("https://u:SECRET@host/x/y"); got != "https://***@host/x/y" {
+		t.Errorf("userinfo normal: %q", got)
+	}
+	// Límite documentado (BAJO-2): userinfo sin ":" con "/" no se redacta.
+	if got := report.Sanitize("https://tok/en@host"); got != "https://tok/en@host" {
+		t.Errorf("límite documentado cambiado: %q", got)
+	}
 	for _, leak := range []string{
-		"https://u:pa/ssSECRET@host/x", "https://u:p@ssSECRET@host/x", "https://u:SECRET@host/@types/node",
+		"https://u:pa/ssSECRET@host/x", "https://u:p@a/ssSECRET@host/x", "https://u:p@ssSECRET@host/x", "https://u:SECRET@host/@types/node",
 		"https://u:12/SECRET@host", "https://TOKEN@host/@types/node",
 	} {
 		got := report.Sanitize(leak)

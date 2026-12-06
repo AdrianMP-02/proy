@@ -34,7 +34,10 @@ var (
 // Tras "://" la autoridad llega hasta la primera "/". Reglas, de más a menos
 // estrictas (siempre se prefiere redactar de más):
 //  1. Si la autoridad contiene "@", el userinfo es todo hasta la ÚLTIMA "@" de
-//     la autoridad (cubre `u:p@ss@host`); lo que sigue (`/@types/node`) no se toca.
+//     la autoridad (cubre `u:p@ss@host`). Si además lleva ":" y aparece otra "@"
+//     más adelante (`u:p@a/ss@host`), puede ser una contraseña con "/": se
+//     redacta hasta la última "@" de todo el token (sobre-redacta, p. ej.
+//     `u:p@host/@scope/x` pierde host y ruta). Sin ":", lo que sigue no se toca.
 //  2. Si no la contiene pero tiene ":" y hay una "@" después, es un userinfo con
 //     "/" sin codificar (`u:pa/ss@host`): se redacta hasta la última "@".
 //  3. Si no hay ":" en la autoridad, la "@" posterior es parte de la ruta
@@ -47,6 +50,8 @@ func redactUserinfo(s string) string {
 		rest := m[len("://"):]
 		auth, _, hasPath := strings.Cut(rest, "/")
 		switch {
+		case strings.Contains(auth, "@") && strings.Contains(auth, ":") && hasPath && strings.Contains(rest[len(auth):], "@"):
+			return "://" + Redacted + rest[strings.LastIndex(rest, "@"):]
 		case strings.Contains(auth, "@"):
 			return "://" + Redacted + rest[strings.LastIndex(auth, "@"):]
 		case hasPath && strings.Contains(auth, ":") && strings.Contains(rest, "@"):
