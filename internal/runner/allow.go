@@ -20,7 +20,7 @@ func Validate(req Request) error {
 			return deny("NUL in argument")
 		}
 	}
-	if req.Stage != nil && req.Tool != NPM {
+	if req.Stage != nil && req.Tool != NPM && req.Tool != OSV {
 		return deny("%s takes no staged files", req.Tool)
 	}
 	switch req.Tool {
@@ -33,7 +33,7 @@ func Validate(req Request) error {
 	case UV:
 		return validateUV(req.Args)
 	case OSV:
-		return validateOSV(req.Args)
+		return validateOSV(req)
 	default:
 		return deny("unknown tool %q", req.Tool)
 	}
@@ -439,6 +439,21 @@ var OSVLockfiles = []string{
 	"gradle.lockfile", "pubspec.lock",
 }
 
+// OSVStageDir es el prefijo de los -L: el Runner copia cada lockfile (Request.Stage)
+// a un directorio temporal propio y lo sustituye por su ruta real. Así osv-scanner
+// nunca abre una ruta del repo y no hay carrera con un symlink cambiado a posteriori.
+const (
+	OSVStageDir     = "@proy-osv-lockfiles@"
+	MaxOSVStageFile = 32 << 20
+)
+
+func safeArg(args []string, i int) string {
+	if i < len(args) {
+		return args[i]
+	}
+	return ""
+}
+
 // Opciones de osv-scanner (verificadas contra v2.7.1).
 const (
 	OSVFlagOfflineVulns = "--offline-vulnerabilities"
@@ -452,8 +467,12 @@ const (
 //
 // Sin escaneo recursivo (-r), sin --experimental*/--x-*, sin directorios, sin
 // --insecure, sin --data-source ni registros alternativos (ADR-0003 §C).
-func validateOSV(args []string) error {
+func validateOSV(req Request) error {
+	args := req.Args
 	if len(args) == 1 && args[0] == "--version" {
+		if req.Stage != nil {
+			return deny("osv-scanner --version takes no staged files")
+		}
 		return nil
 	}
 	if len(args) < 2 || args[0] != "scan" || args[1] != "source" {
@@ -487,11 +506,13 @@ func validateOSV(args []string) error {
 			config++
 		case "-L":
 			i++
-			if i >= len(args) || !absSafePath(args[i]) {
-				return deny("osv-scanner: -L needs an absolute, clean path")
+			// El lockfile se copia a un temporal del Runner: nunca se pasa la ruta del repo.
+			name, ok := strings.CutPrefix(safeArg(args, i), OSVStageDir+"/")
+			if !ok || !lockOK[name] {
+				return deny("osv-scanner: -L must be %s/<known lockfile name>", OSVStageDir)
 			}
-			if !lockOK[filepath.Base(args[i])] {
-				return deny("osv-scanner: %q is not a supported lockfile name", filepath.Base(args[i]))
+			if _, staged := req.Stage[name]; !staged {
+				return deny("osv-scanner: lockfile %q is not staged", name)
 			}
 			if seenLock[args[i]] {
 				return deny("osv-scanner: lockfile %q repeated", args[i])
@@ -500,6 +521,14 @@ func validateOSV(args []string) error {
 			lockfiles++
 		default:
 			return deny("osv-scanner argument %q not allowed", a)
+		}
+	}
+	if len(req.Stage) != lockfiles {
+		return deny("osv-scanner: staged files must be exactly the -L lockfiles")
+	}
+	for _, b := range req.Stage {
+		if len(b) > MaxOSVStageFile {
+			return deny("osv-scanner: lockfile exceeds %d bytes", MaxOSVStageFile)
 		}
 	}
 	if lockfiles == 0 || config != 1 || format != 1 || noResolve != 1 || offVulns > 1 || dlDBs > 1 || offVulns != dlDBs {

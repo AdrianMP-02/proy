@@ -22,6 +22,7 @@ func TestNPMRunsInPrivateStagedDirectory(t *testing.T) {
 ls -A
 echo "USERCONFIG=$NPM_CONFIG_USERCONFIG"
 echo "GLOBALCONFIG=$NPM_CONFIG_GLOBALCONFIG"
+echo "CACHE=$NPM_CONFIG_CACHE"
 [ -s "$NPM_CONFIG_USERCONFIG" ] && echo user-not-empty
 [ -s "$NPM_CONFIG_GLOBALCONFIG" ] && echo global-not-empty
 stat -c %a . 2>/dev/null || stat -f %Lp .
@@ -62,6 +63,9 @@ cat package.json`)
 	}
 	if strings.HasPrefix(user, filepath.Dir(cwd)+"/proj") || filepath.Dir(user) == cwd {
 		t.Errorf("las configs no deben estar dentro del proyecto: %s", user)
+	}
+	if !strings.Contains(out, "CACHE=/tmp/proy-npm-") && !strings.Contains(out, "/cache\n") {
+		t.Errorf("la caché de npm debe ser temporal:\n%s", out)
 	}
 	if !strings.Contains(out, "700\n") {
 		t.Errorf("el directorio debe ser 0700:\n%s", out)
@@ -104,9 +108,9 @@ func TestOSVNeutralDirAndEmptyConfig(t *testing.T) {
 	}
 	bin := script(t, t.TempDir(), "osv", `pwd -P
 for a in "$@"; do echo "ARG=$a"; done
-while [ $# -gt 0 ]; do [ "$1" = --config ] && { [ -f "$2" ] && [ ! -s "$2" ] && echo config-empty; }; shift; done`)
+while [ $# -gt 0 ]; do [ "$1" = --config ] && { [ -f "$2" ] && [ ! -s "$2" ] && echo config-empty; }; [ "$1" = -L ] && cat "$2"; shift; done`)
 	r := runner.New(runner.Options{Binaries: map[runner.Tool]string{runner.OSV: bin}, ForbiddenRoots: []string{repo}})
-	res, err := r.Run(context.Background(), runner.Request{Tool: runner.OSV, Dir: repo, Args: osvArgs(filepath.Join(repo, "uv.lock"))})
+	res, err := r.Run(context.Background(), runner.Request{Tool: runner.OSV, Dir: repo, Args: osvArgs("uv.lock"), Stage: map[string][]byte{"uv.lock": []byte("lock-content")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,20 +118,20 @@ while [ $# -gt 0 ]; do [ "$1" = --config ] && { [ -f "$2" ] && [ ! -s "$2" ] && 
 	if strings.HasPrefix(out, repo) || !strings.Contains(out, "config-empty") || strings.Contains(out, runner.OSVEmptyConfig) || strings.Contains(out, "osv-scanner.toml") {
 		t.Errorf("osv: %s", out)
 	}
-	if !strings.Contains(out, "ARG=-L\nARG="+filepath.Join(repo, "uv.lock")) {
-		t.Errorf("lockfile explícito ausente: %s", out)
+	if !strings.Contains(out, "ARG=-L\nARG=/") || strings.Contains(out, repo) || strings.Contains(out, runner.OSVStageDir) || !strings.Contains(out, "lock-content") {
+		t.Errorf("el lockfile debe ser una copia temporal, no la ruta del repo: %s", out)
 	}
 }
 
 func TestUVRunsInNeutralDir(t *testing.T) {
 	repo := t.TempDir()
-	bin := script(t, t.TempDir(), "uv", "pwd -P")
+	bin := script(t, t.TempDir(), "uv", "pwd -P; echo \"CACHE=$UV_CACHE_DIR\"")
 	r := runner.New(runner.Options{Binaries: map[runner.Tool]string{runner.UV: bin}, ForbiddenRoots: []string{repo}})
 	res, err := r.Run(context.Background(), runner.Request{Tool: runner.UV, Dir: repo, Args: uvArgs(filepath.Join(repo, ".venv/bin/python"))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.HasPrefix(string(res.Stdout), repo) {
-		t.Errorf("uv corrió en el repo: %s", res.Stdout)
+	if strings.HasPrefix(string(res.Stdout), repo) || !strings.Contains(string(res.Stdout), "CACHE=/") || strings.Contains(string(res.Stdout), "CACHE="+repo) {
+		t.Errorf("uv corrió en el repo o sin caché temporal: %s", res.Stdout)
 	}
 }
