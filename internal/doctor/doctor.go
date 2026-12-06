@@ -279,6 +279,9 @@ func summarize(fs []report.Finding) report.Summary {
 
 // sortFindings: severidad descendente, luego repo (los globales primero), check
 // y subject; el id desempata. Es total, así que la salida es determinista.
+// El orden por repo usa la ruta ABSOLUTA (finding.Repo) tal como está antes del
+// saneado de salida: SanitizeAll sustituye después $HOME por "~", y eso puede
+// hacer que lo mostrado no quede en orden alfabético estricto.
 func sortFindings(fs []report.Finding) {
 	repo := func(f report.Finding) string {
 		if f.Repo == nil {

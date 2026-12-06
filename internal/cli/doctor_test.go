@@ -324,3 +324,42 @@ func TestDoctorZeroWrites(t *testing.T) {
 		t.Fatalf("%v\n%s", err, o1.String())
 	}
 }
+
+// Clon parcial: ni status ni doctor (con un headRefOid ausente) pueden hacer
+// lazy fetch: .git queda idéntico y el promisor no recibe ningún acceso.
+func TestPartialCloneStatusAndDoctorZeroWrites(t *testing.T) {
+	env := newDocEnv(t, findLow)
+	env.write("merged.json", strings.Replace(mustRead(t, filepath.Join(env.ghData, "merged.json")), `"headRefOid":"`, `"headRefOid":"ab`, 1))
+	sentinel := filepath.Join(env.tmp, "PROMISOR-ACCESSED")
+	gittest.Git(t, env.repo, "remote", "add", "lazy", "file:///nonexistent/promisor")
+	for k, v := range map[string]string{
+		"remote.lazy.promisor": "true", "remote.lazy.partialclonefilter": "blob:none",
+		"core.repositoryformatversion": "1", "extensions.partialclone": "lazy",
+		"remote.lazy.uploadpack": "touch '" + sentinel + "'; exit 1 #",
+	} {
+		gittest.Git(t, env.repo, "config", k, v)
+	}
+	before := gittest.Snapshot(t, env.repo)
+	time.Sleep(20 * time.Millisecond)
+	for _, cmd := range []string{"status", "doctor"} {
+		var out, errb bytes.Buffer
+		if code := env.app(&out, &errb, false).Execute([]string{cmd, "--json", "--root", env.root}); code != cli.ExitOK && code != cli.ExitPartial {
+			t.Fatalf("%s: exit %d\n%s", cmd, code, errb.String())
+		}
+	}
+	if _, err := os.Stat(sentinel); err == nil {
+		t.Fatal("se accedió al remoto promisor")
+	}
+	if after := gittest.Snapshot(t, env.repo); after != before {
+		t.Errorf(".git cambió\n--- antes\n%s\n--- después\n%s", before, after)
+	}
+}
+
+func mustRead(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p) //nolint:gosec // test
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

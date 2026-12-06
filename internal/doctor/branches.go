@@ -46,15 +46,18 @@ func prData(ctx context.Context, r *RepoEnv, needComplete bool) string {
 	if d.merged.Status != ghx.StatusOK {
 		return "merged pull request data unavailable (" + d.merged.Status + ")"
 	}
-	if needComplete {
-		for _, e := range repo.Errors {
-			if ghx.IsErrorCode(e.Code) {
-				return "pull request list incomplete (" + e.Code + ")"
-			}
+	// Una lista ABIERTA incompleta (gh_truncated, gh_malformed parcial...) puede
+	// esconder la base de una pila o la cabeza de un PR abierto: siempre se omite
+	// el repo, en orphan y en merged_pr_alive.
+	for _, e := range repo.Errors {
+		if ghx.IsErrorCode(e.Code) {
+			return "pull request list incomplete (" + e.Code + ")"
 		}
-		if d.merged.Err != nil {
-			return "merged pull request list incomplete (" + d.merged.Err.Code + ")"
-		}
+	}
+	// La lista FUSIONADA incompleta solo puede hacer perder hallazgos a
+	// merged_pr_alive, pero en orphan podría ocultar el PR de una rama.
+	if needComplete && d.merged.Err != nil {
+		return "merged pull request list incomplete (" + d.merged.Err.Code + ")"
 	}
 	return ""
 }
@@ -77,12 +80,17 @@ type prIndex struct {
 func indexPRs(r *RepoEnv, d *repoData) prIndex {
 	ix := prIndex{open: r.Repo.GitHub.PRs, merged: d.merged.PRs, openBases: map[string]bool{}, openHeads: map[string]bool{}, anyHeads: map[string]bool{}}
 	for _, p := range ix.open {
-		ix.openBases[p.BaseRef] = true
+		ix.openBases[p.BaseRef] = true // la base vive en este repo aunque el PR venga de un fork
+		if p.CrossRepo {
+			continue // la cabeza de un PR de fork es una rama de otro repo
+		}
 		ix.openHeads[p.HeadRef] = true
 		ix.anyHeads[p.HeadRef] = true
 	}
 	for _, p := range ix.merged {
-		ix.anyHeads[p.HeadRef] = true
+		if !p.CrossRepo {
+			ix.anyHeads[p.HeadRef] = true
+		}
 	}
 	return ix
 }

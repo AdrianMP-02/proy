@@ -17,6 +17,18 @@ exec git -C repos/r commit -q --allow-empty -m feature
 exec git -C repos/r checkout -q main
 exec git -C repos/r merge -q --no-ff -m merge feature
 exec git -C repos/r branch lonely main
+# Squash y rebase: la rama sigue viva y su tip es el headRefOid del PR (bin/oid_sq, bin/oid_rb).
+exec git -C repos/r checkout -q -b sq main
+exec git -C repos/r commit -q --allow-empty -m sq
+exec sh -c 'git -C repos/r rev-parse sq > bin/oid_sq'
+exec git -C repos/r checkout -q main
+exec git -C repos/r merge -q --squash sq
+exec git -C repos/r commit -q --allow-empty -m squashed
+exec git -C repos/r checkout -q -b rb main
+exec git -C repos/r commit -q --allow-empty -m rb
+exec sh -c 'git -C repos/r rev-parse rb > bin/oid_rb'
+exec git -C repos/r checkout -q main
+exec git -C repos/r cherry-pick --allow-empty rb
 # Nombre hostil: su PR también está fusionado; nunca debe haber fix_hint ni ejecutarse nada.
 exec sh -c 'git -C repos/r update-ref "refs/heads/x\$(touch\${IFS}PWNED)" feature'
 exec sh -c 'git -C repos/r rev-parse feature > bin/oid'
@@ -27,6 +39,8 @@ exec cat out.txt
 stdout 'SEVERITY +CHECK +REPO +SUBJECT +MESSAGE +FIX'
 stdout '(?m)^medium +gh.auth.broad_scopes +- +scopes .*delete_repo'
 stdout '(?m)^low +git.branch.merged_pr_alive .* feature +PR #7 was merged .*git branch -d -- ''feature''$'
+stdout '(?m)^low +git.branch.merged_pr_alive .* sq +PR #9 was merged .*git branch -d -- ''sq''$'
+stdout '(?m)^low +git.branch.merged_pr_alive .* rb +PR #10 was merged .*git branch -d -- ''rb''$'
 stdout '(?m)^low +git.branch.orphan .* lonely '
 ! stdout '\x1b'
 exec cat err.txt
@@ -66,6 +80,8 @@ case "$*" in
 *"--state merged"*)
   oid=$(cat "$d/oid")
   printf '[{"number":7,"title":"t","url":"","state":"MERGED","isDraft":false,"headRefName":"feature","baseRefName":"main","isCrossRepository":false,"updatedAt":"2026-12-05T09:00:00Z","mergedAt":"2026-12-05T09:00:00Z","headRefOid":"%s"},' "$oid"
-  printf '{"number":8,"title":"t","url":"","state":"MERGED","isDraft":false,"headRefName":"x$(touch${IFS}PWNED)","baseRefName":"main","isCrossRepository":false,"updatedAt":"2026-12-05T09:00:00Z","mergedAt":"2026-12-05T09:00:00Z","headRefOid":"%s"}]' "$oid" ;;
+  printf '{"number":8,"title":"t","url":"","state":"MERGED","isDraft":false,"headRefName":"x$(touch${IFS}PWNED)","baseRefName":"main","isCrossRepository":false,"updatedAt":"2026-12-05T09:00:00Z","mergedAt":"2026-12-05T09:00:00Z","headRefOid":"%s"},' "$oid"
+  printf '{"number":9,"title":"t","url":"","state":"MERGED","isDraft":false,"headRefName":"sq","baseRefName":"main","isCrossRepository":false,"updatedAt":"2026-12-05T09:00:00Z","mergedAt":"2026-12-05T09:00:00Z","headRefOid":"%s"},' "$(cat "$d/oid_sq")"
+  printf '{"number":10,"title":"t","url":"","state":"MERGED","isDraft":false,"headRefName":"rb","baseRefName":"main","isCrossRepository":false,"updatedAt":"2026-12-05T09:00:00Z","mergedAt":"2026-12-05T09:00:00Z","headRefOid":"%s"}]' "$(cat "$d/oid_rb")" ;;
 *) echo '[]' ;;
 esac
