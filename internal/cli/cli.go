@@ -230,6 +230,9 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 	if p := resolved.Problems[runner.Git]; p != nil {
 		return usageErr("git is required: %v", p)
 	}
+	if p := resolved.Problems[runner.GH]; p != nil && cfg.GitHub.Enabled && !cfg.Offline && !errors.Is(p, runner.ErrToolMissing) {
+		a.warn("warning: gh is not used: %v", p) // p. ej. gh dentro de una raíz escaneada (T09)
+	}
 	timeout := time.Duration(cfg.Doctor.TimeoutSeconds) * time.Second
 	rn := a.NewRunner(resolved, timeout, forbidden)
 	if _, err := runner.CheckGitVersion(cmd.Context(), rn); err != nil {
@@ -256,7 +259,7 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 	case report.KindStatus:
 		r := report.NewStatus(Version(), now, cfg.Offline)
 		repos, err := status.Build(cmd.Context(), found.Repos, status.Options{
-			Runner: rn, GitHubHost: cfg.GitHub.Host, Offline: cfg.Offline,
+			Runner: rn, GitHubHost: cfg.GitHub.Host, GitHubDisabled: !cfg.GitHub.Enabled, Offline: cfg.Offline,
 		})
 		if err != nil {
 			return err // cancelación: Execute responde 130
@@ -293,6 +296,8 @@ func (a *App) statusExit(repos []report.Repo, home string) int {
 		}
 	}
 	switch {
+	case failed == 0 && status.PartialGitHub(repos):
+		return Combine(ExitOK, ExitPartial) // faltan PRs de algún repo, pero git está completo
 	case failed == 0:
 		return ExitOK
 	case ok == 0:

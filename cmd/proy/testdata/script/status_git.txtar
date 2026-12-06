@@ -1,6 +1,8 @@
 # proy status con git real: tabla humana, JSON conforme al esquema, remoto
 # saneado, códigos 0/3/4 y repos inseguros informados.
 env NO_COLOR=1
+# Sin red ni gh real: los PRs se prueban en status_prs_*.txtar.
+env PROY_OFFLINE=1
 
 exec git init -q -b main repos/clean
 exec git -C repos/clean commit -q --allow-empty -m init
@@ -25,7 +27,7 @@ exec git init -q -b main repos/unborn
 exec sh -c 'proy status --root $WORK/repos >out.txt 2>err.txt; echo code=$?'
 stdout 'code=0'
 exec cat out.txt
-stdout 'REPO +BRANCH +UPSTREAM +AHEAD +BEHIND +DIRTY +STASH +NOTES'
+stdout 'REPO +BRANCH +UPSTREAM +AHEAD +BEHIND +DIRTY +STASH +PRS +BASE +NOTES'
 stdout 'clean +main'
 stdout 'dirty +main .* \+1 ~1 \?1 !0 +1'
 ! stdout 'SECRETPASS'
@@ -39,7 +41,7 @@ stdout '"host": "github.com"'
 stdout '"owner": "owner"'
 stdout '"host": "gitlab.example.com"'
 stdout '"owner": "grp/sub"'
-stdout '"status": "not_checked"'
+stdout '"status": "offline"'
 stdout '"stash_count": 1'
 stdout '"last_commit": null'
 ! stdout 'SECRETPASS'

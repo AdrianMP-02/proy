@@ -1,0 +1,127 @@
+package cli_test
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AdrianMP-02/proy/internal/cli"
+	"github.com/AdrianMP-02/proy/internal/runner"
+	"github.com/AdrianMP-02/proy/internal/runner/gittest"
+)
+
+// T04/CISO H3: GH_TOKEN llega solo a gh. Con el Runner real, un envoltorio de
+// git registra su entorno y un gh falso registra el suyo; el token no aparece
+// en el de git, ni en stdout/stderr, ni en los logs.
+func TestGHTokenReachesOnlyGH(t *testing.T) {
+	const token = "ghp_TOKENTOKENTOKENTOKENTOKENTOKEN123456"
+	realGit := runner.Resolve(runner.ResolveOptions{Tools: []runner.Tool{runner.Git}}).Paths[runner.Git]
+	if realGit == "" {
+		gittest.Inconclusive(t, "git no disponible")
+	}
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	write := func(name, body string) string {
+		p := filepath.Join(bin, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755); err != nil { //nolint:gosec // script de test
+			t.Fatal(err)
+		}
+		return p
+	}
+	gitLog, ghLog := filepath.Join(tmp, "git.env"), filepath.Join(tmp, "gh.env")
+	wrapGit := write("git", "env >> '"+gitLog+"'\nexec '"+realGit+"' \"$@\"\n")
+	fakeGH := write("gh", "env >> '"+ghLog+"'\npwd >> '"+ghLog+"'\necho '[]'\n")
+
+	root := filepath.Join(tmp, "repos")
+	repo := filepath.Join(root, "r")
+	if err := os.MkdirAll(repo, 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	gittest.Git(t, repo, "init", "-q", "-b", "main")
+	gittest.Git(t, repo, "commit", "-q", "--allow-empty", "-m", "init")
+	gittest.Git(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+
+	var stdout, stderr bytes.Buffer
+	app := &cli.App{
+		Stdout: &stdout, Stderr: &stderr,
+		Now:  func() time.Time { return time.Date(2026, 12, 6, 10, 15, 0, 0, time.UTC) },
+		Home: func() (string, error) { return tmp, nil },
+		Resolve: func(runner.ResolveOptions) runner.Resolved {
+			return runner.Resolved{Paths: map[runner.Tool]string{runner.Git: wrapGit, runner.GH: fakeGH}, Problems: map[runner.Tool]error{}}
+		},
+		NewRunner: func(res runner.Resolved, timeout time.Duration, forbidden []string) runner.Runner {
+			return runner.New(runner.Options{
+				Binaries: res.Paths, Timeout: timeout, ForbiddenRoots: forbidden,
+				Environ: func() []string {
+					return []string{"PATH=/usr/bin:/bin", "HOME=" + tmp, "GH_TOKEN=" + token, "GITHUB_TOKEN=" + token + "x", "NPM_TOKEN=npmsecret"}
+				},
+			})
+		},
+	}
+	if code := app.Execute([]string{"status", "--json", "--root", root}); code != cli.ExitOK {
+		t.Fatalf("exit %d\n%s", code, stderr.String())
+	}
+	read := func(p string) string {
+		b, err := os.ReadFile(p) //nolint:gosec // test
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	gitEnv, ghEnv := read(gitLog), read(ghLog)
+	if gitEnv == "" || strings.Contains(gitEnv, "GH_TOKEN") || strings.Contains(gitEnv, token) || strings.Contains(gitEnv, "NPM_TOKEN") || strings.Contains(gitEnv, "GITHUB_TOKEN") {
+		t.Errorf("el entorno de git filtra secretos:\n%s", gitEnv)
+	}
+	if !strings.Contains(ghEnv, "GH_TOKEN="+token) {
+		t.Errorf("gh debe recibir GH_TOKEN:\n%s", ghEnv)
+	}
+	if strings.Contains(ghEnv, "NPM_TOKEN") || strings.Contains(ghEnv, "GITHUB_TOKEN") {
+		t.Errorf("gh recibe secretos ajenos:\n%s", ghEnv)
+	}
+	// gh corrió en un directorio neutral, no en el repo.
+	if !strings.Contains(ghEnv, "proy-gh-") || strings.Contains(ghEnv, "\n"+repo+"\n") {
+		t.Errorf("gh no corrió en un directorio neutral:\n%s", ghEnv)
+	}
+	for name, out := range map[string]string{"stdout": stdout.String(), "stderr": stderr.String()} {
+		if strings.Contains(out, token) || strings.Contains(out, "TOKENTOKEN") {
+			t.Errorf("el token aparece en %s", name)
+		}
+	}
+	if !strings.Contains(stdout.String(), `"status": "ok"`) {
+		t.Errorf("sin PRs: %s", stdout.String())
+	}
+}
+
+func TestUnsafeGHBinaryWarns(t *testing.T) {
+	h := newHarness(t, goodGit)
+	h.app.Resolve = func(runner.ResolveOptions) runner.Resolved {
+		return runner.Resolved{
+			Paths:    map[runner.Tool]string{runner.Git: "/usr/bin/git"},
+			Problems: map[runner.Tool]error{runner.GH: runner.ErrUnsafeBinary, runner.NPM: runner.ErrToolMissing},
+		}
+	}
+	if code := h.run("status", "--root", h.cwd); code != cli.ExitOK {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(h.stderr.String(), "gh is not used") {
+		t.Errorf("stderr: %q", h.stderr)
+	}
+	// gh ausente (no inseguro) o --offline: sin aviso extra.
+	h = newHarness(t, goodGit)
+	h.app.Resolve = func(runner.ResolveOptions) runner.Resolved {
+		return runner.Resolved{Paths: map[runner.Tool]string{runner.Git: "/usr/bin/git"}, Problems: map[runner.Tool]error{runner.GH: runner.ErrToolMissing}}
+	}
+	h.run("status", "--root", h.cwd)
+	if strings.Contains(h.stderr.String(), "gh is not used") {
+		t.Errorf("stderr: %q", h.stderr)
+	}
+}

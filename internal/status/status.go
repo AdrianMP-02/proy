@@ -1,6 +1,6 @@
-// Package status construye report.Repo por cada repo descubierto usando solo
-// git (hito 2), con concurrencia acotada y orden determinista. Los PRs llegan
-// en el hito 3: aquí github.status es not_checked/offline/not_github.
+// Package status construye report.Repo por cada repo descubierto: git (hito 2)
+// y los PRs abiertos con gh (hito 3), con concurrencia acotada y orden
+// determinista. Un fallo de gh en un repo no tumba al resto.
 package status
 
 import (
@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/AdrianMP-02/proy/internal/discover"
+	"github.com/AdrianMP-02/proy/internal/ghx"
 	"github.com/AdrianMP-02/proy/internal/gitx"
 	"github.com/AdrianMP-02/proy/internal/report"
 	"github.com/AdrianMP-02/proy/internal/runner"
@@ -32,11 +33,16 @@ const (
 // Options configura Build.
 type Options struct {
 	Runner runner.Runner
-	// GitHubHost es el único host al que, en el hito 3, se preguntará por PRs.
+	// GitHubHost es el único host al que se pregunta por PRs (T22).
 	GitHubHost string
-	Offline    bool
+	// GitHubDisabled ([github].enabled = false): no se invoca gh nunca.
+	GitHubDisabled bool
+	// Offline: no se invoca gh; github.status = offline.
+	Offline bool
 	// Concurrency: 0 = min(GOMAXPROCS, MaxConcurrency); nunca mayor que eso.
 	Concurrency int
+
+	gh *ghx.Client
 }
 
 // Workers devuelve la concurrencia efectiva.
@@ -53,6 +59,7 @@ func (o Options) Workers() int {
 // se registra en sus errors; solo la cancelación del contexto devuelve error.
 func Build(ctx context.Context, repos []discover.Repo, opts Options) ([]report.Repo, error) {
 	out := make([]report.Repo, len(repos))
+	opts.gh = ghx.New(opts.Runner, opts.GitHubHost)
 	idx := make(chan int)
 	var wg sync.WaitGroup
 	for range min(opts.Workers(), max(len(repos), 1)) {
@@ -78,10 +85,12 @@ func Build(ctx context.Context, repos []discover.Repo, opts Options) ([]report.R
 	return out, nil
 }
 
-// Counts devuelve cuántos repos se procesaron sin error y cuántos fallaron.
+// Counts devuelve cuántos repos se procesaron sin error de git y cuántos
+// fallaron. Los errores de GitHub (gh_*) no cuentan: el repo se leyó bien y
+// solo le faltan los PRs (ver PartialGitHub).
 func Counts(repos []report.Repo) (ok, failed int) {
 	for _, r := range repos {
-		if len(r.Errors) == 0 {
+		if len(gitErrors(r)) == 0 {
 			ok++
 		} else {
 			failed++
@@ -90,10 +99,31 @@ func Counts(repos []report.Repo) (ok, failed int) {
 	return ok, failed
 }
 
+// PartialGitHub indica si algún repo tiene un error de GitHub: el resultado es
+// parcial (código 3) pero nunca un fallo total (ADR-0002 §5).
+func PartialGitHub(repos []report.Repo) bool {
+	for _, r := range repos {
+		if len(r.Errors) > len(gitErrors(r)) {
+			return true
+		}
+	}
+	return false
+}
+
+func gitErrors(r report.Repo) []report.RepoError {
+	var out []report.RepoError
+	for _, e := range r.Errors {
+		if !ghx.IsErrorCode(e.Code) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func base(r discover.Repo) report.Repo {
 	return report.Repo{
 		Path: r.Path, Name: r.Name,
-		GitHub: report.GitHub{Status: "not_checked", PRs: []report.PR{}},
+		GitHub: report.GitHub{Status: ghx.StatusNotChecked, PRs: []report.PR{}},
 		Errors: []report.RepoError{},
 	}
 }
@@ -122,18 +152,32 @@ func one(ctx context.Context, d discover.Repo, opts Options) report.Repo {
 	if rm := info.Remote; rm != nil {
 		rep.Remote = &report.Remote{Name: rm.Name, Host: rm.Host, Owner: rm.Owner, Repo: rm.Repo}
 	}
-	rep.GitHub.Status = githubStatus(rep.Remote, opts)
+	rep.GitHub = github(ctx, rep.Remote, rep.Branch, opts, &rep)
 	return rep
 }
 
-func githubStatus(rm *report.Remote, opts Options) string {
+// github decide el estado de GitHub del repo: sin remoto o con otro host,
+// not_github (sin invocar gh); con la integración desactivada, not_checked;
+// con --offline, offline; en otro caso se consulta gh (con caché por owner/repo).
+func github(ctx context.Context, rm *report.Remote, branch *string, opts Options, rep *report.Repo) report.GitHub {
+	gh := report.GitHub{Status: ghx.StatusNotGitHub, PRs: []report.PR{}}
 	switch {
 	case rm == nil || !strings.EqualFold(rm.Host, opts.GitHubHost):
-		return "not_github"
+		return gh
+	case opts.GitHubDisabled:
+		gh.Status = ghx.StatusNotChecked
+		return gh
 	case opts.Offline:
-		return "offline"
+		gh.Status = ghx.StatusOffline
+		return gh
 	}
-	return "not_checked" // hito 3: aquí se consultarán los PRs con gh
+	res := opts.gh.PullRequests(ctx, rm)
+	gh.Status, gh.PRs = res.Status, res.PRs
+	gh.CurrentPR = ghx.CurrentPR(res.PRs, branch)
+	if res.Err != nil {
+		rep.Errors = append(rep.Errors, *res.Err)
+	}
+	return gh
 }
 
 // classify convierte un error en un RepoError con mensaje FIJO: nunca copia
