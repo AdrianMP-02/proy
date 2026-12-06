@@ -315,3 +315,67 @@ func TestGlobsThroughSymlinkMatchCanonicalPaths(t *testing.T) {
 		t.Errorf("ignore/exclude: %v %v", cfg.Scan.Ignore, cfg.Scan.Exclude)
 	}
 }
+
+// IsTrusted y OSVAllowedPrivate canonicalizan también la ruta del repo: sirve
+// igual con un repo dado por un symlink que con el glob escrito por la real.
+func TestIsTrustedCanonicalizesRepoPath(t *testing.T) {
+	opts, dir := setup(t, "")
+	real, err := filepath.EvalSymlinks(filepath.Join(dir, "home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(real, "api"), 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	cfgFile := filepath.Join(dir, "c.toml")
+	toml := "[deps]\ntrusted_repos = [\"" + real + "/api\"]\nosv_allow_private = [\"" + real + "/p*\"]\n"
+	if err := os.WriteFile(cfgFile, []byte(toml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts.Flags.ConfigPath = cfgFile
+	cfg, err := config.Load(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.IsTrusted(filepath.Join(link, "api")) || !cfg.IsTrusted(filepath.Join(real, "api")) || cfg.IsTrusted(filepath.Join(link, "otro")) {
+		t.Error("IsTrusted con repo vía symlink")
+	}
+	if !cfg.OSVAllowedPrivate(filepath.Join(link, "priv")) || cfg.OSVAllowedPrivate(filepath.Join(link, "x")) {
+		t.Error("OSVAllowedPrivate con repo vía symlink")
+	}
+}
+
+// ADR-0002: en todos los unix, $XDG_CONFIG_HOME y si no ~/.config.
+func TestDefaultConfigDirIsXDGOrDotConfig(t *testing.T) {
+	opts, dir := setup(t, "")
+	opts.UserConfigDir = nil
+	home := filepath.Join(dir, "home")
+	write := func(base string) {
+		if err := os.MkdirAll(filepath.Join(base, "proy"), 0o755); err != nil { //nolint:gosec // test
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(base, "proy", "config.toml"), []byte("[scan]\nmax_depth = 7\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(home, ".config"))
+	cfg, err := config.Load(opts)
+	if err != nil || cfg.Scan.MaxDepth != 7 {
+		t.Fatalf("~/.config no se cargó: %v", err)
+	}
+	// Con XDG definido manda XDG (aquí sin fichero: defaults).
+	opts.Getenv = env{"XDG_CONFIG_HOME": filepath.Join(dir, "xdg")}.get
+	cfg, err = config.Load(opts)
+	if err != nil || cfg.Scan.MaxDepth != 3 {
+		t.Fatalf("XDG debe tener prioridad: %v", err)
+	}
+	write(filepath.Join(dir, "xdg"))
+	cfg, err = config.Load(opts)
+	if err != nil || cfg.Scan.MaxDepth != 7 || cfg.Path != filepath.Join(dir, "xdg", "proy", "config.toml") {
+		t.Fatalf("XDG no se cargó: %v %+v", err, cfg)
+	}
+}

@@ -124,7 +124,7 @@ type Options struct {
 	Flags Flags
 	// Getenv por defecto os.Getenv.
 	Getenv func(string) string
-	// UserConfigDir por defecto os.UserConfigDir.
+	// UserConfigDir: por defecto $XDG_CONFIG_HOME o ~/.config.
 	UserConfigDir func() (string, error)
 	// Cwd por defecto os.Getwd.
 	Cwd func() (string, error)
@@ -140,9 +140,6 @@ func invalid(format string, a ...any) error {
 func Load(opts Options) (*Config, error) {
 	if opts.Getenv == nil {
 		opts.Getenv = os.Getenv
-	}
-	if opts.UserConfigDir == nil {
-		opts.UserConfigDir = os.UserConfigDir
 	}
 	if opts.Cwd == nil {
 		opts.Cwd = os.Getwd
@@ -160,6 +157,20 @@ func Load(opts Options) (*Config, error) {
 		}
 	}
 	home, _ := opts.Home()
+	if opts.UserConfigDir == nil {
+		// ADR-0002: en todos los unix (linux y darwin) $XDG_CONFIG_HOME y, si no
+		// está definido, ~/.config. No se usa os.UserConfigDir (en darwin
+		// devuelve ~/Library/Application Support).
+		opts.UserConfigDir = func() (string, error) {
+			if x := opts.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
+				return x, nil
+			}
+			if home == "" {
+				return "", errors.New("no home directory")
+			}
+			return filepath.Join(home, ".config"), nil
+		}
+	}
 	if explicit {
 		path = expandHome(path, home)
 	} else if dir, err := opts.UserConfigDir(); err == nil && dir != "" {
@@ -405,11 +416,11 @@ func MatchAny(patterns []string, path string) bool {
 
 // IsTrusted indica si un repo es de confianza para ejecutar herramientas
 // dentro de él (ADR-0003 T05/T06): --trust-repos o trusted_repos.
-func (c *Config) IsTrusted(canonicalRepo string) bool {
-	return c.TrustRepos || MatchAny(c.Deps.TrustedRepos, canonicalRepo)
+func (c *Config) IsTrusted(repo string) bool {
+	return c.TrustRepos || MatchAny(c.Deps.TrustedRepos, pathglob.Canonical(repo))
 }
 
 // OSVAllowedPrivate indica si osv_allow_private cubre el repo (ADR-0003 §C).
-func (c *Config) OSVAllowedPrivate(canonicalRepo string) bool {
-	return MatchAny(c.Deps.OSVAllowPrivate, canonicalRepo)
+func (c *Config) OSVAllowedPrivate(repo string) bool {
+	return MatchAny(c.Deps.OSVAllowPrivate, pathglob.Canonical(repo))
 }
