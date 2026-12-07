@@ -1,6 +1,160 @@
 # proy
 
-CLI para vigilar el estado de tus repositorios. En desarrollo.
+> What's going on across your repos, in one command.
+
+[English](README.md) · [Español](README.es.md)
+
+[![CI](https://github.com/AdrianMP-02/proy/actions/workflows/ci.yml/badge.svg)](https://github.com/AdrianMP-02/proy/actions)
+![License](https://img.shields.io/badge/license-MIT-blue)
+![Status](https://img.shields.io/badge/status-phase%201-orange)
+
+<!-- Demo GIF: recorded with vhs from docs/demo.tape (see docs/record-demo.sh). -->
+![proy demo](docs/demo.gif)
+
+*The demo runs on throwaway repositories created by `docs/demo-setup.sh`, with stand-ins for `gh` and `osv-scanner`
+so that it needs no network and no account.*
+
+## The problem
+
+With 5, 10 or 20 repositories open, knowing "what is pending" means entering each one: `git status`,
+`git branch -vv`, `gh pr list`, `npm outdated`... Orphan branches pile up, local branches of already merged pull
+requests stay alive and vulnerable dependencies go unnoticed. **proy** summarises all of it in one command and
+returns it as stable, versioned JSON.
+
+## Installation
+
+```sh
+go install github.com/AdrianMP-02/proy/cmd/proy@latest
+```
+
+Requirements:
+
+- **Go** (the version in `go.mod`) to install it.
+- **git >= 2.44** (required; proy checks it at startup).
+- [`gh`](https://cli.github.com), authenticated, **optional**: without it, pull request data and the checks that need
+  it are reported as unavailable or `skipped`, never as "all good". A read-only token is enough.
+- [`osv-scanner`](https://google.github.io/osv-scanner/installation/) **>= 2.7.1**, optional: enables
+  `deps.vulnerable`. `npm` and `uv` are optional too (`deps.outdated`).
+
+Linux and macOS are covered by CI. Windows is not tested yet (phase 1.1).
+
+```sh
+proy --version
+```
+
+## Usage
+
+```sh
+proy status                  # git state + open pull requests of every repo
+proy doctor                  # orphan branches, merged PRs with a live branch, dependencies
+proy status --json | jq .    # JSON with a versioned schema
+proy doctor --fail-on high   # exit code 1 if there is a finding of severity >= high
+```
+
+Which repositories are scanned: `--root <dir>` (repeatable), `--repo <dir>` (repeatable) or the config file below.
+With no configuration at all, proy scans the **current directory** (depth 3) and says so on stderr.
+
+Global flags: `--config <file>` (env `PROY_CONFIG`), `--root`, `--repo`, `--offline` (env `PROY_OFFLINE`),
+`--trust-repos` (env `PROY_TRUST_REPOS`), `--json`. `doctor` adds `--fail-on none|info|low|medium|high|critical`
+(env `PROY_FAIL_ON`). Precedence: flags > `PROY_*` variables > config file > defaults.
+
+### What `doctor` detects
+
+| Check | What it reports | Severity |
+|---|---|---|
+| `git.branch.orphan` | Local branch with no upstream (or a gone one), with no open or merged pull request, that is not the base of an open PR | `low` |
+| `git.branch.merged_pr_alive` | A local branch whose PR was already merged and still exists locally (`medium` if it has commits after the merge) | `low` / `medium` |
+| `deps.outdated` | Outdated npm (`package.json` + `package-lock.json`) and Python (`.venv`, via `uv`) dependencies; see [Reading `deps.outdated`](#reading-depsoutdated) | `info` (patch/minor), `low` (major) |
+| `deps.vulnerable` | Known vulnerabilities in lockfiles, through `osv-scanner` | from the advisory (`medium` if it has none) |
+| `gh.auth.broad_scopes` | The `gh` token has scopes beyond the minimal set (never prints the token) | `medium` |
+
+Every check that cannot run says why in `checks_run` (`ran`, `skipped` or `error`). `fix_hint` is only text:
+**proy never runs it.**
+
+Example (demo repositories):
+
+```text
+$ proy doctor
+SEVERITY  CHECK                       REPO   SUBJECT                                                 MESSAGE                                                              FIX
+high      deps.vulnerable             ~/api  lodash@4.17.15 GHSA-35jh-r3h4-6jhm [package-lock.json]  lodash 4.17.15 is affected by GHSA-35jh-r3h4-6jhm                    -
+low       git.branch.merged_pr_alive  ~/api  fix/typo                                                PR #12 was merged but local branch 'fix/typo' still exists           git branch -d -- 'fix/typo'
+low       git.branch.orphan           ~/web  spike/old-router                                        Local branch 'spike/old-router' has no upstream and no pull request  -
+```
+
+### JSON output and schema v1
+
+`--json` writes a single JSON document to stdout (human-readable warnings go to stderr). The envelope is the same
+for both commands:
+
+```json
+{
+  "schema_version": "1.0",
+  "kind": "doctor",
+  "generated_at": "2026-01-10T10:00:00Z",
+  "tool": { "name": "proy", "version": "v0.1.0" },
+  "offline": false,
+  "repos": [],
+  "checks_run": [{ "check": "git.branch.orphan", "status": "ran", "reason": null }],
+  "summary": { "total": 3, "by_severity": { "critical": 0, "high": 1, "medium": 0, "low": 2, "info": 0 } },
+  "findings": []
+}
+```
+
+`kind` is `status` or `doctor`; `status` has `repos[]` with branch, upstream, ahead/behind, dirty counters, stash,
+last commit, remote and `github` (state and open PRs) instead of `checks_run`, `summary` and `findings`.
+The JSON Schemas are in [`schema/v1/`](schema/v1/) (`status.schema.json`, `doctor.schema.json`), generated from the Go
+types with `make schema`.
+
+**Compatibility:** `schema_version` is `MAJOR.MINOR`. The v1 schema is frozen with release 0.1.0: from then on only
+additive changes (MINOR) are made, and an incompatible change means a new `schema/v2/`. Some fields are open sets
+(for example `github.status`): consumers must tolerate unknown values.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Everything processed; for `doctor`, no finding at or above `--fail-on` (default `none`) |
+| `1` | `doctor`: at least one finding with severity >= `--fail-on` |
+| `2` | Usage or configuration error (also: git missing or older than 2.44) |
+| `3` | Partial: some repo or check ended in `error` (or PR data is missing), but the output is valid |
+| `4` | Total failure: no repository could be processed |
+| `130` | Interrupted (SIGINT, SIGTERM, SIGHUP) |
+
+When several apply, the highest priority wins: `2` > `4` > `3` > `1` > `0`.
+
+### Configuration
+
+`config.toml` is read from `$XDG_CONFIG_HOME/proy/config.toml` (or `~/.config/proy/config.toml`), or from
+`--config` / `PROY_CONFIG`. Unknown keys are an error (so nobody pastes a `token = ...` believing it is used: proy
+never reads credentials from this file). Values below are the defaults unless marked otherwise.
+
+```toml
+config_version = 1
+offline = false
+
+[scan]
+roots = ["~/projects"]          # default: [] (then: the current directory)
+max_depth = 3
+exclude = ["**/node_modules", "**/.venv", "**/vendor", "**/target", "**/.cache"]
+repos = ["~/dotfiles"]          # single repositories outside the roots (default: [])
+ignore = ["~/projects/archive/**"]  # default: []
+
+[github]
+enabled = true                  # false: gh is never invoked
+host = "github.com"
+# A PR whose head branch matches one of these globs cannot be the base of a stack.
+long_lived_branches = ["main", "master", "develop", "dev", "staging", "release/*", "hotfix/*"]
+
+[deps]
+trusted_repos = []              # repos where the Python interpreter of .venv may run (see Privacy)
+osv = "auto"                    # auto | online | offline | off
+osv_allow_private = []          # private repos allowed to query api.osv.dev
+
+[doctor]
+checks = ["git.branch.orphan", "git.branch.merged_pr_alive", "deps.outdated", "deps.vulnerable", "gh.auth.broad_scopes"]
+fail_on = "none"                # none | info | low | medium | high | critical
+timeout_seconds = 60            # per external command
+```
 
 ## Privacy
 
@@ -42,8 +196,45 @@ components of the installed and the latest version, so it is only a hint:
 - **CalVer** packages (`2024.1.1` -> `2025.1.0`) always look like a `major` update.
 - **0.x** packages follow no fixed convention: `0.5.2` -> `0.6.0` is reported as `minor` although it may break.
 - Pre-releases sort before the release and `post` releases after it; long numeric tails (`2024.1.1.1`) are compared
-  in full.
+  in full. A PEP 440 epoch (`1!2.0`) outranks the rest of the number.
 
 What is not evaluated is never dropped silently: `checks_run[].reason` lists npm workspaces (only the root package is
 checked), dependencies with non-registry specifiers (git, file, link, workspace, URL) and dependencies without a version
-in `package-lock.json`. `devDependencies` are checked.
+in `package-lock.json`, and `npm outdated` entries whose `latest` or `wanted` is not a version. `devDependencies` are checked.
+
+## Security model
+
+proy is designed to be safe to point at repositories you did not write:
+
+- **Zero writes.** It never modifies your repositories, never installs or syncs dependencies and never runs a
+  suggested fix. Git is invoked with hardened settings (hooks, `fsmonitor` and other config-driven programs disabled,
+  no optional locks, no prompts).
+- **Command allowlist.** Every external process (`git`, `gh`, `npm`, `uv`, `osv-scanner`) goes through a single
+  runner that validates the exact subcommand and flags against an allowlist before executing, with a minimal
+  environment, a timeout and output limits. Only that package may spawn processes (enforced by the linter).
+- **Nothing from the repo is executed.** Scripts, hooks, `.npmrc` and `osv-scanner.toml` of the scanned repository
+  are never run or read. The one deliberate exception is the Python interpreter of a repository's `.venv` for
+  `deps.outdated`, which only runs in repositories you list in `trusted_repos` (or with `--trust-repos`).
+- **Untrusted text stays inert.** Everything that comes from third parties (PR titles, branch names) is sanitised
+  and made terminal-safe before it is printed. Secrets are redacted.
+- **No telemetry.** The only network traffic is the one listed in [Privacy](#privacy), and `--offline` disables it.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Roadmap
+
+- [x] **Phase 1 (v0.1.0):** CLI with `status` and `doctor`, versioned JSON (schema v1).
+- [ ] **Phase 1.1:** release binaries for Linux, macOS and Windows with checksums (GoReleaser), Homebrew tap, SBOM
+  and build provenance attestation, GIF regenerated in CI, Windows in the CI matrix, `deps.outdated` adapters for
+  Maven, Gradle and Flutter/pub plus Rust (`cargo outdated`), `proy init`, `proy config show`, `--absolute-paths`
+  and optional colours (honouring `NO_COLOR`).
+- [ ] **Phase 2:** `proy serve`, a local read-only web panel bound to `127.0.0.1` that consumes the same JSON.
+- Out of scope: Jira-style task management and writing to your repositories.
+
+## Contributing
+
+Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first (currently in Spanish).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
