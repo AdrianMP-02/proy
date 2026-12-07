@@ -283,3 +283,23 @@ func osvReq(args []string) runner.Request {
 	}
 	return r
 }
+
+// El tope de las copias de lockfiles de osv es por fichero Y en total.
+func TestValidateOSVTotalStageCap(t *testing.T) {
+	big := func(n int) []byte { return make([]byte, n) }
+	mk := func(a, b int) runner.Request {
+		r := osvReq(osvArgs("uv.lock", "yarn.lock"))
+		r.Stage["uv.lock"], r.Stage["yarn.lock"] = big(a), big(b)
+		return r
+	}
+	if err := runner.Validate(mk(runner.MaxOSVStageTotal/2, runner.MaxOSVStageTotal/2)); err != nil {
+		t.Errorf("justo en el tope total debería admitirse: %v", err)
+	}
+	err := runner.Validate(mk(runner.MaxOSVStageTotal/2, runner.MaxOSVStageTotal/2+1))
+	if err == nil || !errors.Is(err, runner.ErrNotAllowed) || !strings.Contains(err.Error(), "in total") {
+		t.Errorf("la suma por encima del tope total debería rechazarse: %v", err)
+	}
+	if err := runner.Validate(mk(runner.MaxOSVStageFile+1, 0)); err == nil {
+		t.Error("un fichero por encima del tope por fichero debería rechazarse")
+	}
+}

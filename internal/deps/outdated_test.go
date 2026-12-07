@@ -464,3 +464,31 @@ func TestNPMOutdatedNotesForUnevaluated(t *testing.T) {
 		t.Errorf("%v", r.Notes)
 	}
 }
+
+// {"error":{}} con exit 1 y «error» fuera de package.json es un fallo, no «al día».
+func TestNPMOutdatedEmptyErrorObjectIsAFailure(t *testing.T) {
+	r := runOne(t, simple, `{"error":{}}`, 1)
+	if r.Status != "error" || !strings.Contains(r.Reason, "error object") {
+		t.Fatalf("%+v", r)
+	}
+	// Un paquete legítimo llamado «error» sigue siendo un paquete.
+	files := map[string]string{
+		"package.json":      `{"dependencies":{"error":"1.0.0"}}`,
+		"package-lock.json": `{"packages":{"node_modules/error":{"version":"1.0.0"}}}`,
+	}
+	if r := runOne(t, files, `{"error":{"wanted":"1.0.0","latest":"2.0.0"}}`, 1); r.Status != "ran" || len(r.Findings) != 1 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// Un latest o wanted que no es una versión se avisa con una nota fija.
+func TestNPMOutdatedBadVersionAddsNote(t *testing.T) {
+	r := runOne(t, simple, `{"a":{"wanted":"1.0.0","latest":"git+https://x/y"}}`, 1)
+	if r.Status != "ran" || len(r.Findings) != 0 || len(r.Notes) != 1 || r.Notes[0] != deps.NoteBadVersion {
+		t.Fatalf("%+v", r)
+	}
+	r = runOne(t, simple, `{"a":{"wanted":"bad version!","latest":"2.0.0"}}`, 1)
+	if len(r.Notes) != 1 || r.Notes[0] != deps.NoteBadVersion {
+		t.Fatalf("%+v", r)
+	}
+}

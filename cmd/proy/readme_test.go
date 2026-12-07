@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/AdrianMP-02/proy/internal/config"
 )
 
 // ADR-0003 §C.6: el README documenta qué datos salen, a quién y cómo desactivarlo.
@@ -18,9 +20,47 @@ func TestReadmeHasPrivacySection(t *testing.T) {
 		t.Fatal("el README no tiene la sección «Privacy»")
 	}
 	section := readme[i:]
-	for _, want := range []string{"api.osv.dev", "api.github.com", "registry.npmjs.org", "--offline", `osv = "off"`, "osv_allow_private", "trusted_repos", "--trust-repos"} {
+	for _, want := range []string{"api.osv.dev", "api.github.com", "registry.npmjs.org", "--offline", `osv = "off"`, "osv_allow_private", "trusted_repos", "--trust-repos", "gh pr list", "gh api user", "[github] enabled = false"} {
 		if !strings.Contains(section, want) {
 			t.Errorf("la sección Privacy no menciona %q", want)
+		}
+	}
+}
+
+// Los dos README se enlazan entre sí, y el español también documenta los datos que salen.
+func TestReadmesAreLinkedAndBilingual(t *testing.T) {
+	en, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	es, err := os.ReadFile("../../README.es.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, doc := range map[string]string{"README.md": string(en), "README.es.md": string(es)} {
+		for _, want := range []string{"(README.md)", "(README.es.md)", "go install github.com/AdrianMP-02/proy/cmd/proy@latest", "git >= 2.44", "2.7.1", "(LICENSE)", "(SECURITY.md)"} {
+			if !strings.Contains(doc, want) {
+				t.Errorf("%s no contiene %q", name, want)
+			}
+		}
+	}
+	section := string(es)[strings.Index(string(es), "\n## Privacidad"):]
+	for _, want := range []string{"api.osv.dev", "api.github.com", "registry.npmjs.org", "--offline", `osv = "off"`, "osv_allow_private", "trusted_repos", "--trust-repos", "gh pr list", "gh api user", "[github] enabled = false"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("la sección Privacidad no menciona %q", want)
+		}
+	}
+}
+
+// Los códigos de salida y los checks documentados son los del código.
+func TestReadmeDocumentsRealChecks(t *testing.T) {
+	raw, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range config.KnownChecks {
+		if !strings.Contains(string(raw), "`"+c+"`") {
+			t.Errorf("el README no documenta el check %q", c)
 		}
 	}
 }

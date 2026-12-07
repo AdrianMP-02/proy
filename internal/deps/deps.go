@@ -194,6 +194,9 @@ func (f *repoFS) lstat(name string) (os.FileMode, bool) {
 // read abre name con O_NONBLOCK (una FIFO puesta tras la comprobación no
 // bloquea), exige con fstat sobre el descriptor ABIERTO que es un fichero
 // regular y lo lee con un límite (más de max bytes = error).
+// errTooLarge: el fichero supera el tope pedido a read.
+var errTooLarge = errors.New("file too large")
+
 func (f *repoFS) read(name string, max int64) ([]byte, error) {
 	fh, err := f.root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -212,7 +215,7 @@ func (f *repoFS) read(name string, max int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(b)) > max {
-		return nil, errors.New("file too large")
+		return nil, errTooLarge
 	}
 	return b, nil
 }

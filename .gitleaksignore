@@ -1,4 +1,4 @@
-# Fixture de test con un token obviamente falso en el commit 2527526 (ya sustituida por un valor de baja entropia).
-2527526b17a0c5810faac0310cf3fb70880c6ffe:cmd/proy/testdata/script/config_token_rejected.txtar:generic-api-key:12
-# Fixture de test del hito 3 con un token falso literal en el commit 0354e00 (sustituido despues por un valor construido en ejecucion).
-0354e002bb5861f770251963932ae94a9daa8d66:internal/cli/github_test.go:github-pat:20
+# Fixture de test con un token obviamente falso en el commit e63d48a (ya sustituida por un valor de baja entropia).
+e63d48ab8b320dec10a8296a9b3721929a72c5a0:cmd/proy/testdata/script/config_token_rejected.txtar:generic-api-key:12
+# Fixture de test del hito 3 con un token falso literal en el commit d1e19af (sustituido despues por un valor construido en ejecucion).
+d1e19afbb2061badd3e8e34a7c3b116643f5f460:internal/cli/github_test.go:github-pat:20

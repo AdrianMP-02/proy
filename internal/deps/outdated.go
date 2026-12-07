@@ -98,6 +98,7 @@ const (
 	NoteWorkspaces  = "npm workspaces are not checked (root package only)"
 	NoteNonRegistry = "npm dependencies with non-registry specifiers (git, file, link, workspace, URL) are not checked"
 	NoteNoLockEntry = "npm dependencies without a version in package-lock.json are not checked"
+	NoteBadVersion  = "npm outdated entries whose latest or wanted value is not a version are not checked"
 	NoteUnmatched   = "npm outdated entries matching no dependency of package.json are not checked"
 )
 
@@ -233,8 +234,13 @@ func (e *Engine) npmOutdated(ctx context.Context, fs *repoFS) Result {
 	for _, n := range names {
 		want[n] = true
 	}
+	// {"error":{}} (sin code ni summary) no es un paquete: si «error» no es una
+	// dependencia de package.json, es un fallo de npm, nunca «al día».
+	if _, isErr := out.entries["error"]; isErr && !want["error"] {
+		return failed("npm outdated returned an error object")
+	}
 	var findings []Finding
-	noLock, unmatched := false, false
+	noLock, unmatched, badVersion := false, false, false
 	for _, key := range slices.Sorted(mapKeys(out.entries)) {
 		// Los alias salen como "alias:real@rango": se evalúan bajo el nombre del alias.
 		name := key
@@ -252,7 +258,8 @@ func (e *Engine) npmOutdated(ctx context.Context, fs *repoFS) Result {
 		}
 		for _, ent := range out.entries[key] {
 			if !versionRe.MatchString(ent.Latest) || (ent.Wanted != "" && !versionRe.MatchString(ent.Wanted)) {
-				continue // «git», «linked» o texto inesperado: no es una versión
+				badVersion = true // «git», «linked» o texto inesperado: no es una versión
+				continue
 			}
 			typ, newer := updateType(cur, ent.Latest)
 			if !newer {
@@ -269,6 +276,9 @@ func (e *Engine) npmOutdated(ctx context.Context, fs *repoFS) Result {
 	}
 	if noLock {
 		notes = append(notes, NoteNoLockEntry)
+	}
+	if badVersion {
+		notes = append(notes, NoteBadVersion)
 	}
 	if unmatched {
 		notes = append(notes, NoteUnmatched)
