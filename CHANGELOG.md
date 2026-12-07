@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/). The JSON schema is versioned separately (`schema_version`).
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-12-07
 
 First release (phase 1). The JSON schema v1 (`schema/v1/`) is frozen with this version.
 
