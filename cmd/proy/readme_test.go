@@ -20,7 +20,7 @@ func TestReadmeHasPrivacySection(t *testing.T) {
 		t.Fatal("el README no tiene la sección «Privacy»")
 	}
 	section := readme[i:]
-	for _, want := range []string{"api.osv.dev", "api.github.com", "registry.npmjs.org", "--offline", `osv = "off"`, "osv_allow_private", "trusted_repos", "--trust-repos"} {
+	for _, want := range []string{"api.osv.dev", "api.github.com", "registry.npmjs.org", "--offline", `osv = "off"`, "osv_allow_private", "trusted_repos", "--trust-repos", "gh pr list", "gh api user", "[github] enabled = false"} {
 		if !strings.Contains(section, want) {
 			t.Errorf("la sección Privacy no menciona %q", want)
 		}
@@ -45,7 +45,7 @@ func TestReadmesAreLinkedAndBilingual(t *testing.T) {
 		}
 	}
 	section := string(es)[strings.Index(string(es), "\n## Privacidad"):]
-	for _, want := range []string{"api.osv.dev", "api.github.com", "registry.npmjs.org", "--offline", `osv = "off"`, "osv_allow_private", "trusted_repos", "--trust-repos"} {
+	for _, want := range []string{"api.osv.dev", "api.github.com", "registry.npmjs.org", "--offline", `osv = "off"`, "osv_allow_private", "trusted_repos", "--trust-repos", "gh pr list", "gh api user", "[github] enabled = false"} {
 		if !strings.Contains(section, want) {
 			t.Errorf("la sección Privacidad no menciona %q", want)
 		}

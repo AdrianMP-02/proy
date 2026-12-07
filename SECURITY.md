@@ -19,7 +19,7 @@ Only the latest release receives security fixes.
 ## Scope
 
 proy is a read-only tool: it must never write to the repositories it inspects, run code from them (apart from the
-documented, opt-in `trusted_repos` case) or send data other than the ones listed in the *Privacy* section of the
+documented, opt-in `trusted_repos` case) or make network requests other than the ones listed in the *Privacy* section of the
 [README](README.md). Anything that breaks one of those guarantees is a vulnerability, for example:
 
 - a way to make proy write to, or execute something inside, a scanned repository;

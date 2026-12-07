@@ -32,7 +32,7 @@ Requisitos:
 - **Go** (la versión de `go.mod`) para instalarlo.
 - **git >= 2.44** (obligatorio; proy lo comprueba al arrancar).
 - [`gh`](https://cli.github.com), autenticado, **opcional**: sin él, los datos de PRs y los checks que los necesitan
-  salen como no disponibles o `skipped`, nunca como «todo bien». Basta un token de solo lectura.
+  salen como no disponibles o `skipped`, nunca como «todo bien». El mínimo aceptado sin aviso es `repo` / `read:org` (más scopes de solo lectura); un token fine-grained de solo lectura también funciona, pero entonces `gh.auth.broad_scopes` sale como `skipped` porque no se pueden verificar sus scopes.
 - [`osv-scanner`](https://google.github.io/osv-scanner/installation/) **>= 2.7.1**, opcional: activa
   `deps.vulnerable`. `npm` y `uv` también son opcionales (`deps.outdated`).
 
@@ -138,6 +138,7 @@ offline = false
 [scan]
 roots = ["~/projects"]          # por defecto: [] (entonces: el directorio actual)
 max_depth = 3
+follow_symlinks = false         # true se rechaza en la fase 1: los symlinks nunca se siguen
 exclude = ["**/node_modules", "**/.venv", "**/vendor", "**/target", "**/.cache"]
 repos = ["~/dotfiles"]          # repos sueltos fuera de las raíces (por defecto: [])
 ignore = ["~/projects/archive/**"]  # por defecto: []
@@ -161,13 +162,17 @@ timeout_seconds = 60            # por comando externo
 
 ## Privacidad
 
-`proy doctor` nunca escribe en tus repositorios y nunca instala ni sincroniza nada (ni `npm install`, ni `uv sync`,
-ni `pip install`...). Los checks de dependencias pueden enviar datos a terceros:
+`proy` nunca escribe en tus repositorios y nunca instala ni sincroniza las dependencias de un repositorio (ni
+`npm install`, ni `uv sync`, ni `pip install`...). No tiene telemetría propia, pero las herramientas externas que
+maneja (`gh`, `osv-scanner`, `npm`, `uv`) usan la red y pueden enviar datos a terceros:
 
 | Check | Qué sale de tu máquina | A quién |
 |---|---|---|
 | `deps.vulnerable` (online) | ecosistema, nombre y versión de las dependencias de tus lockfiles | `api.osv.dev`, mediante el binario externo `osv-scanner` |
-| `deps.vulnerable` (visibilidad del repo) | el `owner/repo` del repositorio | `api.github.com`, mediante `gh` |
+| `status` y `doctor` (pull requests) | el `owner/repo` de cada repositorio con remoto de GitHub (`gh pr list`; `doctor` también pide los PRs fusionados) | `api.github.com` (o tu `[github] host`), mediante `gh` |
+| `gh.auth.broad_scopes` | tus credenciales de `gh`, para leer los scopes del token (`gh api user`) | `api.github.com`, mediante `gh` |
+| `deps.vulnerable` (visibilidad del repo) | el `owner/repo` del repositorio (`gh repo view`) | `api.github.com`, mediante `gh` |
+| `deps.vulnerable` (`osv = "offline"`) | nada de tus paquetes; descarga las bases de datos de vulnerabilidades de OSV por ecosistema y las guarda en caché local | almacén de bases de OSV, mediante `osv-scanner` |
 | `deps.outdated` (npm) | nombres de paquetes de `package.json` | `registry.npmjs.org`, mediante `npm` |
 | `deps.outdated` (Python) | nombres de paquetes instalados en el `.venv` del repositorio | `pypi.org`, mediante `uv` |
 
@@ -177,7 +182,8 @@ Cómo se limita:
   consulta `api.osv.dev` para repositorios públicos o sin ningún remoto. Si el repositorio es privado, o no se puede
   determinar su visibilidad, `deps.vulnerable` queda `skipped` hasta que lo incluyas en `[deps] osv_allow_private`.
   `"online"` se comporta como `"auto"` en esta versión: nunca se salta `osv_allow_private`.
-- `--offline` desactiva todos los checks que usan la red (`gh.*` y `deps.*`).
+- `--offline` desactiva todos los checks y consultas que usan la red: ninguna llamada a `gh` (y por tanto sin datos de PRs) ni `deps.*`.
+- `[github] enabled = false` impide que proy invoque `gh`.
 - `[deps] osv = "off"` desactiva `deps.vulnerable`; `osv = "offline"` usa las bases de datos locales de
   `osv-scanner` (las descarga por ecosistema, sin enviar nombres de paquetes).
 - `deps.outdated` de Python ejecuta el intérprete del `.venv` del repositorio, así que solo corre en repositorios de
@@ -222,8 +228,8 @@ proy está pensado para poder apuntarlo a repositorios que no has escrito tú:
   nunca se ejecutan ni se leen. La única excepción deliberada es el intérprete del `.venv` de un repositorio para
   `deps.outdated`, que solo corre en los repositorios que figuran en `trusted_repos` (o con `--trust-repos`).
 - **El texto no confiable es inerte.** Todo lo que viene de terceros (títulos de PRs, nombres de ramas) se sanea y
-  se hace seguro para terminal antes de imprimirlo. Los secretos se ocultan.
-- **Sin telemetría.** El único tráfico de red es el de [Privacidad](#privacidad), y `--offline` lo desactiva.
+  se hace seguro para terminal antes de imprimirlo. Los tokens con formatos conocidos se ocultan: cabeceras `Authorization` y credenciales `Bearer`, tokens de GitHub (`github_pat_...`, `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`), de GitLab (`glpat-`) y de npm (`npm_`), y las credenciales incrustadas en URLs.
+- **Sin telemetría propia.** Todo el tráfico de red es el de las herramientas externas listadas en [Privacidad](#privacidad), y `--offline` lo desactiva.
 
 Para informar de una vulnerabilidad, mira [SECURITY.md](SECURITY.md).
 
