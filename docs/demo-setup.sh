@@ -1,12 +1,13 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Crea el entorno de la demo (docs/demo.tape) en un directorio TEMPORAL:
 # tres repos git ficticios, un config.toml, y stubs de `gh` y `osv-scanner` para
 # que la grabación no necesite red, cuenta de GitHub ni datos reales.
 # Nunca toca repos reales: solo escribe dentro de $DEMO.
 #
 # Uso:  docs/demo-setup.sh [directorio]   (por defecto /tmp/proy-demo)
-# Imprime el directorio creado. Requiere git y go.
-set -eu
+# Imprime el directorio creado. Requiere git y go. La compilación usa las cachés de Go
+# del usuario (GOCACHE/GOMODCACHE): no se aíslan para no volver a descargar módulos.
+set -euo pipefail
 
 DEMO=${1:-/tmp/proy-demo}
 SRC=$(cd "$(dirname "$0")/.." && pwd)

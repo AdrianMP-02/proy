@@ -23,6 +23,8 @@ Set PlaybackSpeed 1
 
 # --- preparación (no se ve) ---
 Hide
+# vhs solo admite el nombre del shell en `Set Shell`, no argumentos: se reemplaza por bash sin rc.
+Type "exec bash --norc --noprofile" Enter
 Type "export PS1='$ ' && DEMO=$(docs/demo-setup.sh)" Enter
 Type "export PATH=$DEMO/bin:$PATH PROY_CONFIG=$DEMO/config.toml HOME=$DEMO/repos && cd ~ && clear" Enter
 Sleep 1s
