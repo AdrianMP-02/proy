@@ -143,13 +143,16 @@ func (e *Engine) vulnerableRepo(ctx context.Context, t Target) Result {
 	stage := map[string][]byte{}
 	total := 0
 	for _, n := range paths {
-		data, err := fs.read(n, runner.MaxOSVStageFile)
-		if err != nil {
+		// Presupuesto restante: nunca se leen N×32 MiB antes de comprobar el tope total.
+		budget := min(int64(runner.MaxOSVStageFile), int64(runner.MaxOSVStageTotal-total))
+		data, err := fs.read(n, budget)
+		switch {
+		case errors.Is(err, errTooLarge) && budget < runner.MaxOSVStageFile:
+			return failed("lockfiles exceed the total size limit")
+		case err != nil:
 			return failed(n + " could not be read as a regular file")
 		}
-		if total += len(data); total > runner.MaxOSVStageTotal {
-			return failed("lockfiles exceed the total size limit")
-		}
+		total += len(data)
 		stage[n] = data
 		args = append(args, "-L", runner.OSVStageDir+"/"+n)
 		names[n] = true

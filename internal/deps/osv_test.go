@@ -367,3 +367,16 @@ func TestVersionOnceAcrossRepos(t *testing.T) {
 		t.Errorf("versiones=%d escaneos=%d", versions, len(fr.scanCalls(runner.OSV)))
 	}
 }
+
+// Los lockfiles se leen con el presupuesto restante del tope total: dos de 20 MiB
+// superan los 32 MiB y osv-scanner no llega a ejecutarse.
+func TestOSVTotalLockfileBudget(t *testing.T) {
+	big := strings.Repeat("a", 20<<20)
+	dir := mkRepo(t, map[string]string{"package-lock.json": big, "uv.lock": big})
+	scans := 0
+	fr := osvRunner(func(runner.Request) (runner.Result, error) { scans++; return ok(`{"results":[]}`, 0) })
+	res, _ := vulnerable(t, fr, deps.Options{Visibility: public}, dir)
+	if res.Status != "error" || !strings.Contains(res.Reason, "total size limit") || scans != 0 {
+		t.Fatalf("%+v scans=%d", res, scans)
+	}
+}
