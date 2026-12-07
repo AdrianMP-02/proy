@@ -34,6 +34,6 @@ vuln:
 verify:
 	go mod verify
 
-# Marcador: el GIF se grabará en local con demo.tape (VHS) en el hito 6.
+# Regenera docs/demo.gif (requiere vhs y ttyd en el PATH; ver docs/record-demo.sh).
 demo:
-	@echo "demo: pendiente (hito 6: demo.tape con VHS)"
+	./docs/record-demo.sh
