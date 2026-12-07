@@ -27,6 +27,14 @@ returns it as stable, versioned JSON.
 go install github.com/AdrianMP-02/proy/cmd/proy@latest
 ```
 
+`go install` puts the binary in `$(go env GOBIN)`, or `$(go env GOPATH)/bin` (usually `~/go/bin`) when `GOBIN` is
+unset. If your shell reports `proy: command not found`, add that directory to your `PATH`:
+
+```sh
+fish_add_path ~/go/bin                                   # fish
+echo 'export PATH="$HOME/go/bin:$PATH"' >> ~/.bashrc     # bash (use ~/.zshrc for zsh)
+```
+
 Requirements:
 
 - **Go** (the version in `go.mod`) to install it.

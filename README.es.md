@@ -27,6 +27,14 @@ estable y versionado.
 go install github.com/AdrianMP-02/proy/cmd/proy@latest
 ```
 
+`go install` deja el binario en `$(go env GOBIN)`, o en `$(go env GOPATH)/bin` (normalmente `~/go/bin`) si `GOBIN`
+no está definido. Si tu shell responde `proy: command not found`, añade ese directorio a tu `PATH`:
+
+```sh
+fish_add_path ~/go/bin                                   # fish
+echo 'export PATH="$HOME/go/bin:$PATH"' >> ~/.bashrc     # bash (en zsh, ~/.zshrc)
+```
+
 Requisitos:
 
 - **Go** (la versión de `go.mod`) para instalarlo.
