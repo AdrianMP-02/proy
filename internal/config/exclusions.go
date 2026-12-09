@@ -95,7 +95,7 @@ func (c *Config) normalizeExclusions(now time.Time, repoGlob func(string) (strin
 
 		if r.Repo != nil {
 			g := *r.Repo
-			if g == "" || len(g) > maxGlobLen || hasControl(g) {
+			if g == "" || utf8.RuneCountInString(g) > maxGlobLen || hasControl(g) {
 				return fail("repo", "must be 1 to %d characters without control characters; omit the key to match every repository", maxGlobLen)
 			}
 			if isGlobalCheck(r.Check) {
@@ -128,6 +128,9 @@ func (c *Config) normalizeExclusions(now time.Time, repoGlob func(string) (strin
 		if exclrule.IsHighSeverityCheck(r.Check) {
 			if e.Repo == "" {
 				return fail("repo", "required for %s (a vulnerability cannot be accepted for every repository)", r.Check)
+			}
+			if !exclrule.RepoGlobAnchored(*r.Repo) {
+				return fail("repo", "too broad for %s: it matches every path; give at least one literal path component", r.Check)
 			}
 			if e.Subject == "" {
 				return fail("subject", "required for %s", r.Check)

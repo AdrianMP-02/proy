@@ -30,7 +30,13 @@ func matchSubject(pattern, subject string) bool {
 	if strings.ContainsRune(pattern, 0) || strings.ContainsRune(subject, 0) {
 		return false
 	}
-	ok, err := doublestar.Match(exclrule.NeutralizeSlash(pattern), exclrule.NeutralizeSlash(subject))
+	neutralize := exclrule.NeutralizeSlash
+	if exclrule.StrictSubject(pattern) {
+		// B1: en reglas estrictas `*` no cruza tokens (U+0020), para que la versión
+		// no pueda absorber el aviso y casar un lockfile con otro aviso dentro.
+		neutralize = exclrule.NeutralizeSubject
+	}
+	ok, err := doublestar.Match(neutralize(pattern), neutralize(subject))
 	return err == nil && ok
 }
 

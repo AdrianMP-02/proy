@@ -44,6 +44,16 @@ func TestStrictSubject(t *testing.T) {
 		{"@sc*/name@* CVE-2024-12345 **", false},   // comodín en el ámbito
 		{"", false},
 		{" CVE-2024-12345", false},
+		// A1: llaves y corchetes a caballo entre tokens.
+		{"lodash@{*, GHSA-35jh-r3h4-6jhm ,x}*", false},
+		{"lodash@[^ GHSA-35jh-r3h4-6jhm ]*", false},
+		{"lodash@*{ GHSA-35jh-r3h4-6jhm,}", false},
+		{"lodash@1.{0,1} GHSA-35jh-r3h4-6jhm **", false}, // llave en la versión
+		{"lodash@1.[0-9] GHSA-35jh-r3h4-6jhm **", false}, // clase en la versión
+		{"lodash@1\\.0 GHSA-35jh-r3h4-6jhm **", false},   // escape en la versión
+		{"lodash@1.? GHSA-35jh-r3h4-6jhm **", true},      // ? sí se admite en la versión
+		{"lodash@* GHSA-35jh-r3h4-6jhm {a,b}", true},     // llave en el lockfile
+		{"lodash@* GHSA-35jh-r3h4-6jhm [x]", true},       // clase en el lockfile
 	}
 	for _, tc := range cases {
 		if got := exclrule.StrictSubject(tc.pattern); got != tc.want {
@@ -87,5 +97,43 @@ func TestValidSubjectPattern(t *testing.T) {
 		if got := exclrule.ValidSubjectPattern(p); got != want {
 			t.Errorf("ValidSubjectPattern(%q) = %v", p, got)
 		}
+	}
+}
+
+func TestNeutralizeSubject(t *testing.T) {
+	if got := exclrule.NeutralizeSubject("a b/c"); got != "a/b\x00c" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestRepoGlobAnchored(t *testing.T) {
+	for g, want := range map[string]bool{
+		"/home/u/api":     true,
+		"~/Proyectos/api": true,
+		"/home/u/**":      true,
+		"api":             true,
+		"*":               false,
+		"**":              false,
+		"/**":             false,
+		"**/*":            false,
+		"~/**":            false,
+		"./*":             false,
+		"/*/*":            false,
+		"{a,b}":           false,
+		"/{a,b}/**":       false,
+		"":                false,
+	} {
+		if got := exclrule.RepoGlobAnchored(g); got != want {
+			t.Errorf("RepoGlobAnchored(%q) = %v", g, got)
+		}
+	}
+}
+
+func TestValidSubjectPatternCountsRunes(t *testing.T) {
+	if !exclrule.ValidSubjectPattern(strings.Repeat("é", 255)) {
+		t.Error("255 runas deben valer")
+	}
+	if exclrule.ValidSubjectPattern(strings.Repeat("é", 256)) {
+		t.Error("256 runas no deben valer")
 	}
 }

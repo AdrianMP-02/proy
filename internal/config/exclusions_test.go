@@ -114,6 +114,15 @@ func TestExclusionsInvalid(t *testing.T) {
 		{"vuln wildcard pkg", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"lo*@* GHSA-x *\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
 		{"vuln one token", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"**@**\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
 		{"vuln wildcard advisory", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"lodash@* GHSA-35jh-r3h4-* **\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
+		// A1: llaves/corchetes a caballo entre tokens.
+		{"vuln brace bypass", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"lodash@{*, GHSA-35jh-r3h4-6jhm ,x}*\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
+		{"vuln class bypass", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"lodash@[^ GHSA-35jh-r3h4-6jhm ]*\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
+		{"vuln trailing brace bypass", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"lodash@*{ GHSA-35jh-r3h4-6jhm,}\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
+		// M1: repo demasiado amplio.
+		{"vuln repo star", "check = \"deps.vulnerable\"\nrepo = \"*\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo doublestar", "check = \"deps.vulnerable\"\nrepo = \"**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo root doublestar", "check = \"deps.vulnerable\"\nrepo = \"/**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo any", "check = \"deps.vulnerable\"\nrepo = \"**/*\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
 		// UntilRequiredChecks.
 		{"scopes without until", "check = \"gh.auth.broad_scopes\"\nreason = \"r\"", "doctor.exclusions[1].until"},
 		{"scopes until 367 days", "check = \"gh.auth.broad_scopes\"\nreason = \"r\"\nuntil = 2027-12-11", "doctor.exclusions[1].until"},
@@ -198,5 +207,25 @@ func TestOptionsNowDefaultsToTimeNow(t *testing.T) {
 		time.Now().UTC().AddDate(0, 0, 30).Format("2006-01-02")+"\n")
 	if _, err := config.Load(opts); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExclusionsHardenedStillValid(t *testing.T) {
+	for _, subj := range []string{
+		`lodash@* GHSA-35jh-r3h4-6jhm **`,
+		`@scope/name@1.0.0 GHSA-35jh-r3h4-6jhm [package-lock.json]`,
+		`lodash@4.17.20 GHSA-35jh-r3h4-6jhm \\[frontend/package-lock.json\\]`,
+	} {
+		_, err := loadExcl(t, rule+"check = \"deps.vulnerable\"\nrepo = \"/a/**\"\nsubject = '"+subj+"'\nreason = \"r\"\nuntil = 2027-02-01\n")
+		if err != nil {
+			t.Errorf("%s: %v", subj, err)
+		}
+	}
+}
+
+func TestExclusionsGlobLengthCountsRunes(t *testing.T) {
+	_, err := loadExcl(t, rule+"check = \"deps.outdated\"\nsubject = \""+strings.Repeat("é", 255)+"\"\nreason = \"r\"\n")
+	if err != nil {
+		t.Errorf("255 runas deben valer: %v", err)
 	}
 }

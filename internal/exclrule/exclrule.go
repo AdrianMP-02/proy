@@ -6,6 +6,7 @@ package exclrule
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bmatcuk/doublestar/v4"
 )
@@ -57,7 +58,8 @@ const globMeta = "*?[]{}\\"
 // StrictSubject indica si el patrón de subject de deps.vulnerable
 // (`<pkg>@<ver> <aviso> [<lockfile>]`) fija paquete y aviso literales: al menos
 // dos tokens separados por U+0020, paquete sin metacaracteres y aviso que casa
-// entero con una gramática conocida. Versión y lockfile admiten comodines.
+// entero con una gramática conocida. La versión admite solo `*` y `?`; el
+// lockfile (tercer token en adelante) admite cualquier glob.
 func StrictSubject(pattern string) bool {
 	tokens := strings.Split(pattern, " ")
 	if len(tokens) < 2 {
@@ -76,7 +78,37 @@ func StrictSubject(pattern string) bool {
 	if name == "" || name == "@" || strings.ContainsAny(name, globMeta) {
 		return false
 	}
+	// A1: la versión solo admite `*` y `?`; `{ } [ ] \` podrían abarcar varios
+	// tokens y desplazar el aviso literal fuera del patrón efectivo.
+	if strings.ContainsAny(first[start+at+1:], "{}[]\\") {
+		return false
+	}
 	return advisoryRe.MatchString(tokens[1])
+}
+
+// NeutralizeSubject prepara patrón y subject para doublestar: "/" pasa a U+0000
+// (deja de ser separador) y U+0020 pasa a "/" (único separador), de modo que `*`
+// y `?` no crucen tokens y `**` sí (ADR-0005 §1, B1). Se aplica igual a ambos.
+// Solo se usa con patrones StrictSubject: en el resto, U+0020 no separa y `*`
+// casa cualquier subject.
+func NeutralizeSubject(s string) string {
+	return strings.ReplaceAll(NeutralizeSlash(s), " ", "/")
+}
+
+// RepoGlobAnchored indica si el glob de `repo` (tal como lo escribió el usuario)
+// tiene al menos un componente literal, es decir, no casa con cualquier ruta.
+// Ignora los componentes vacíos, ".", ".." y "~".
+func RepoGlobAnchored(g string) bool {
+	for _, c := range strings.Split(g, "/") {
+		switch c {
+		case "", ".", "..", "~":
+			continue
+		}
+		if !strings.ContainsAny(c, globMeta) {
+			return true
+		}
+	}
+	return false
 }
 
 // NeutralizeSlash sustituye "/" por U+0000. Se aplica igual al patrón y al
@@ -87,8 +119,8 @@ func NeutralizeSlash(s string) string { return strings.ReplaceAll(s, "/", "\x00"
 // caracteres de control (U+0000 incluido, que se reserva a NeutralizeSlash) y
 // glob válido tras neutralizar "/".
 func ValidSubjectPattern(p string) bool {
-	if p == "" || len(p) > 255 || strings.IndexFunc(p, func(r rune) bool { return r < ' ' || r == 0x7f }) >= 0 {
+	if p == "" || utf8.RuneCountInString(p) > 255 || strings.IndexFunc(p, func(r rune) bool { return r < ' ' || r == 0x7f }) >= 0 {
 		return false
 	}
-	return doublestar.ValidatePattern(NeutralizeSlash(p))
+	return doublestar.ValidatePattern(NeutralizeSlash(p)) && doublestar.ValidatePattern(NeutralizeSubject(p))
 }

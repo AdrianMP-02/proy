@@ -33,6 +33,9 @@ func TestMatchSubject(t *testing.T) {
 		{pat, "lodash@4.17.20 GHSA-35jh-r3h4-6jhm [a/b/c/package-lock.json]", true},
 		{pat, "lodash@4.17.20 GHSA-AAAA-r3h4-6jhm [x]", false},
 		{pat, "underscore@1 GHSA-35jh-r3h4-6jhm [x]", false},
+		// B1: `*` no cruza tokens (U+0020).
+		{pat, "lodash@4 GHSA-aaaa-bbbb-cccc [evil GHSA-35jh-r3h4-6jhm x/lock]", false},
+		{"lodash@* GHSA-35jh-r3h4-6jhm *", "lodash@4.17.20 GHSA-35jh-r3h4-6jhm [package-lock.json]", true},
 		// Corchete literal escapado.
 		{`lodash@4.17.20 GHSA-35jh-r3h4-6jhm \[frontend/package-lock.json\]`, "lodash@4.17.20 GHSA-35jh-r3h4-6jhm [frontend/package-lock.json]", true},
 		{`lodash@4.17.20 GHSA-35jh-r3h4-6jhm \[frontend/package-lock.json\]`, "lodash@4.17.20 GHSA-35jh-r3h4-6jhm [package-lock.json]", false},
