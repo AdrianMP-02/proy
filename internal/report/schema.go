@@ -46,6 +46,7 @@ func GenerateSchema(kind string) ([]byte, error) {
 		return nil, err
 	}
 	nullablePointers(generic)
+	optionalSince11Props(generic)
 	pinKind(generic, kind)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -81,5 +82,25 @@ func pinKind(doc any, kind string) {
 	props, _ := root["properties"].(map[string]any)
 	if _, ok := props["kind"]; ok {
 		props["kind"] = map[string]any{"type": "string", "const": kind}
+	}
+}
+
+// optionalSince11 son las propiedades de la raíz añadidas en 1.1: se declaran
+// en properties pero no entran en required, para que un documento 1.0 siga
+// validando contra el esquema 1.1 (ADR-0005 §3). invopop marca como requerido
+// todo campo sin omitempty, así que se sacan aquí.
+var optionalSince11 = map[string]bool{"excluded": true}
+
+func optionalSince11Props(doc any) {
+	root, _ := doc.(map[string]any)
+	req, _ := root["required"].([]any)
+	kept := make([]any, 0, len(req))
+	for _, r := range req {
+		if s, _ := r.(string); !optionalSince11[s] {
+			kept = append(kept, r)
+		}
+	}
+	if len(req) > 0 {
+		root["required"] = kept
 	}
 }

@@ -1,0 +1,393 @@
+{
+  "$defs": {
+    "Dirty": {
+      "additionalProperties": false,
+      "properties": {
+        "conflicted": {
+          "type": "integer"
+        },
+        "staged": {
+          "type": "integer"
+        },
+        "unstaged": {
+          "type": "integer"
+        },
+        "untracked": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "staged",
+        "unstaged",
+        "untracked",
+        "conflicted"
+      ],
+      "type": "object"
+    },
+    "GitHub": {
+      "additionalProperties": false,
+      "properties": {
+        "current_pr": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prs": {
+          "items": {
+            "$ref": "#/$defs/PR"
+          },
+          "type": "array"
+        },
+        "status": {
+          "description": "Open set: consumers must tolerate unknown values and treat them as no PR data. Known: ok, not_github (no remote, other host or not a GitHub slug), gh_missing, gh_unauthenticated, offline (--offline, or GitHub unreachable), rate_limited, error, not_checked (github.enabled = false).",
+          "examples": [
+            "ok",
+            "not_github",
+            "gh_missing",
+            "gh_unauthenticated",
+            "offline",
+            "rate_limited",
+            "error",
+            "not_checked"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "prs",
+        "current_pr"
+      ],
+      "type": "object"
+    },
+    "LastCommit": {
+      "additionalProperties": false,
+      "properties": {
+        "committed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "sha": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha",
+        "committed_at"
+      ],
+      "type": "object"
+    },
+    "PR": {
+      "additionalProperties": false,
+      "properties": {
+        "base_ref": {
+          "type": "string"
+        },
+        "checks": {
+          "enum": [
+            "passing",
+            "failing",
+            "pending",
+            "none"
+          ],
+          "type": "string"
+        },
+        "head_ref": {
+          "type": "string"
+        },
+        "is_draft": {
+          "type": "boolean"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "relation": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "review_decision": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stacked_on": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "open",
+            "merged",
+            "closed"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "title",
+        "url",
+        "state",
+        "is_draft",
+        "head_ref",
+        "base_ref",
+        "stacked_on",
+        "relation",
+        "review_decision",
+        "checks",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "Remote": {
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "host",
+        "owner",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "Repo": {
+      "additionalProperties": false,
+      "properties": {
+        "ahead": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "behind": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "branch": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clean": {
+          "type": "boolean"
+        },
+        "detached": {
+          "type": "boolean"
+        },
+        "dirty": {
+          "$ref": "#/$defs/Dirty"
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/RepoError"
+          },
+          "type": "array"
+        },
+        "github": {
+          "$ref": "#/$defs/GitHub"
+        },
+        "head": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_commit": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/LastCommit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "remote": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Remote"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stash_count": {
+          "type": "integer"
+        },
+        "upstream": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "name",
+        "branch",
+        "head",
+        "detached",
+        "upstream",
+        "ahead",
+        "behind",
+        "dirty",
+        "clean",
+        "stash_count",
+        "last_commit",
+        "remote",
+        "github",
+        "errors"
+      ],
+      "type": "object"
+    },
+    "RepoError": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "Tool": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "enum": [
+            "proy"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/AdrianMP-02/proy/schema/v1/status.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "generated_at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "kind": {
+      "const": "status",
+      "type": "string"
+    },
+    "offline": {
+      "type": "boolean"
+    },
+    "repos": {
+      "items": {
+        "$ref": "#/$defs/Repo"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "pattern": "^[0-9]+\\.[0-9]+$",
+      "type": "string"
+    },
+    "tool": {
+      "$ref": "#/$defs/Tool"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "generated_at",
+    "tool",
+    "offline",
+    "repos"
+  ],
+  "title": "proy status (schema v1)",
+  "type": "object"
+}

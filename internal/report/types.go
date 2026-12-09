@@ -5,7 +5,7 @@
 package report
 
 // SchemaVersion es la versión del esquema JSON ("MAJOR.MINOR", ADR-0002 §1).
-const SchemaVersion = "1.0"
+const SchemaVersion = "1.1"
 
 // Valores de Kind.
 const (
@@ -159,6 +159,22 @@ type Finding struct {
 	FixHint  *string        `json:"fix_hint" jsonschema:"oneof_type=string;null" jsonschema_description:"Suggested command, shell-safe (single-quoted POSIX); null when a value is not whitelisted. proy never runs it."`
 }
 
+// Exclusion es la regla de [[doctor.exclusions]] que excluyó un hallazgo.
+type Exclusion struct {
+	// Rule es el índice de la regla en el fichero, en orden de aparición, desde 1.
+	Rule int `json:"rule" jsonschema:"minimum=1"`
+	// Reason es texto del usuario: pasa por SanitizeAll (T14).
+	Reason string `json:"reason"`
+	// Until es el último día de vigencia ("YYYY-MM-DD", UTC, inclusive) o null.
+	Until *string `json:"until" jsonschema:"oneof_type=string;null"`
+}
+
+// ExcludedFinding es un hallazgo que una exclusión vigente retiró de findings.
+type ExcludedFinding struct {
+	Finding   Finding   `json:"finding"`
+	Exclusion Exclusion `json:"exclusion"`
+}
+
 // DoctorReport es la salida de `proy doctor --json`.
 type DoctorReport struct {
 	Envelope
@@ -166,6 +182,10 @@ type DoctorReport struct {
 	ChecksRun []CheckRun   `json:"checks_run"`
 	Summary   Summary      `json:"summary"`
 	Findings  []Finding    `json:"findings"`
+	// Excluded (desde 1.1) lista los hallazgos retirados de Findings por una
+	// exclusión vigente. Siempre presente ([] si no hay); no entra en el
+	// required del esquema para que un documento 1.0 siga validando.
+	Excluded []ExcludedFinding `json:"excluded"`
 }
 
 func newEnvelope(kind, version, generatedAt string, offline bool) Envelope {
@@ -194,5 +214,6 @@ func NewDoctor(version, generatedAt string, offline bool) DoctorReport {
 		Repos:     []DoctorRepo{},
 		ChecksRun: []CheckRun{},
 		Findings:  []Finding{},
+		Excluded:  []ExcludedFinding{},
 	}
 }
