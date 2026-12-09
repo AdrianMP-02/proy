@@ -95,14 +95,15 @@ func NeutralizeSubject(s string) string {
 	return strings.ReplaceAll(NeutralizeSlash(s), " ", "/")
 }
 
-// RepoGlobAnchored indica si el glob de `repo` (tal como lo escribió el usuario)
-// tiene al menos un componente literal, es decir, no casa con cualquier ruta.
+// RepoGlobAnchored indica si el glob de `repo` tiene al menos un componente literal, es decir, no casa con cualquier ruta.
 // Ignora los componentes vacíos, ".", ".." y "~". Un componente es literal solo
 // si no tiene ningún metacarácter (la coma cuenta como tal, por las llaves).
 // Rechaza (no anclado) cualquier glob con `{`, `}` o `[`: la alternancia y las
 // clases pueden abarcar varios componentes (`{/**,/b,/**}` casa cualquier ruta
 // aunque `b,` parezca literal). Es conservador con los escapes `\{` y `\[`: se
-// rechazan aunque sean literales.
+// rechazan aunque sean literales. Debe evaluarse sobre el glob canónico (el que
+// de verdad se casa) y sobre el escrito por el usuario (un `*` relativo se ancla
+// al cwd al canonicalizar, pero no es una ruta concreta), además de RepoRawClean.
 func RepoGlobAnchored(g string) bool {
 	if strings.ContainsAny(g, "{}[") {
 		return false
@@ -117,6 +118,28 @@ func RepoGlobAnchored(g string) bool {
 		}
 	}
 	return false
+}
+
+// RepoRawClean indica si el glob de `repo`, tal como lo escribió el usuario, no
+// tiene componentes `.`, `..` ni vacíos (salvo la `/` inicial y un `~` inicial).
+// Esos componentes se colapsan al canonicalizar (filepath.Join/Clean) y pueden
+// anular los literales que los preceden: `/x/../**` acabaría siendo `/**`.
+// Las reglas de HighSeverityChecks exigen esta forma limpia (ADR-0005 §5.2).
+func RepoRawClean(g string) bool {
+	if g == "" {
+		return false
+	}
+	comps := strings.Split(g, "/")
+	if comps[0] == "" { // ruta absoluta: la barra inicial no cuenta
+		comps = comps[1:]
+	}
+	for _, c := range comps {
+		switch c {
+		case "", ".", "..":
+			return false
+		}
+	}
+	return true
 }
 
 // NeutralizeSlash sustituye "/" por U+0000. Se aplica igual al patrón y al

@@ -25,6 +25,12 @@ Planned as 0.2.0. The JSON schema goes from `1.0` to `1.1` (first MINOR since th
 - `deps.vulnerable` exclusion rules are stricter: `subject` must fix the package and the advisory id literally
   (no braces, brackets or backslashes in those tokens), and `repo` must be anchored: it needs a literal path
   component and does not accept braces or brackets (`{/**,/b,/**}` used to pass and matched every repository).
+- `deps.vulnerable` exclusion `repo` also rejects `.`, `..` and empty components, and must keep a literal component after
+  canonicalization (`/x/../**`, `x/../../**` and similar used to collapse to `/**` and matched every repository).
+
+### Fixed
+
+- A glob path with a trailing slash (`/a/b/`) no longer canonicalizes to `/a/b/b` when the last component does not exist.
 
 ### Changed
 

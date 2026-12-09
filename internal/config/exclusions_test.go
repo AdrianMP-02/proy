@@ -123,6 +123,18 @@ func TestExclusionsInvalid(t *testing.T) {
 		{"vuln repo doublestar", "check = \"deps.vulnerable\"\nrepo = \"**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
 		{"vuln repo root doublestar", "check = \"deps.vulnerable\"\nrepo = \"/**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
 		{"vuln repo any", "check = \"deps.vulnerable\"\nrepo = \"**/*\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		// Defensa en profundidad: componentes .././vacíos y anclaje sobre el glob canónico.
+		{"vuln repo dotdot root", "check = \"deps.vulnerable\"\nrepo = \"/x/../**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo dotdot a", "check = \"deps.vulnerable\"\nrepo = \"/a/../**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo dot dotdot", "check = \"deps.vulnerable\"\nrepo = \"/tmp/./../**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo dotdot many rel", "check = \"deps.vulnerable\"\nrepo = \"x/../../../../../../../../**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo dotdot many home", "check = \"deps.vulnerable\"\nrepo = \"~/x/../../../../../../../**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo dotdot star", "check = \"deps.vulnerable\"\nrepo = \"x/../../*\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo dotdot 2", "check = \"deps.vulnerable\"\nrepo = \"x/../../**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo dotdot 4", "check = \"deps.vulnerable\"\nrepo = \"x/../../../../**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo empty component", "check = \"deps.vulnerable\"\nrepo = \"/a//b\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo trailing slash", "check = \"deps.vulnerable\"\nrepo = \"/a/b/\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo dot component", "check = \"deps.vulnerable\"\nrepo = \"/a/./b\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
 		// UntilRequiredChecks.
 		{"scopes without until", "check = \"gh.auth.broad_scopes\"\nreason = \"r\"", "doctor.exclusions[1].until"},
 		{"scopes until 367 days", "check = \"gh.auth.broad_scopes\"\nreason = \"r\"\nuntil = 2027-12-11", "doctor.exclusions[1].until"},
@@ -227,5 +239,24 @@ func TestExclusionsGlobLengthCountsRunes(t *testing.T) {
 	_, err := loadExcl(t, rule+"check = \"deps.outdated\"\nsubject = \""+strings.Repeat("é", 255)+"\"\nreason = \"r\"\n")
 	if err != nil {
 		t.Errorf("255 runas deben valer: %v", err)
+	}
+}
+
+func TestExclusionsAnchoredRepoStillValid(t *testing.T) {
+	for _, repo := range []string{"/home/u/**", "/home/u/proy", "~/Proyectos/api", "api/**"} {
+		_, err := loadExcl(t, rule+"check = \"deps.vulnerable\"\nrepo = '"+repo+"'\nsubject = 'lodash@* GHSA-35jh-r3h4-6jhm **'\nreason = \"r\"\nuntil = 2027-02-01\n")
+		if err != nil {
+			t.Errorf("%s: %v", repo, err)
+		}
+	}
+}
+
+func TestExclusionsTrailingSlashCanonicalIsStable(t *testing.T) {
+	cfg, err := loadExcl(t, rule+"check = \"deps.outdated\"\nrepo = \"/no/existe/b/\"\nreason = \"r\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Doctor.Exclusions[0].Repo; got != "/no/existe/b" {
+		t.Errorf("repo = %q", got)
 	}
 }

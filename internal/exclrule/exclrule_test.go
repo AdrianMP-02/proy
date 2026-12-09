@@ -144,3 +144,31 @@ func TestValidSubjectPatternCountsRunes(t *testing.T) {
 		t.Error("256 runas no deben valer")
 	}
 }
+
+func TestRepoRawClean(t *testing.T) {
+	for g, want := range map[string]bool{
+		"/home/u/**":                true,
+		"/home/u/proy":              true,
+		"~/x":                       true,
+		"~":                         true,
+		"x/y":                       true,
+		"**/x":                      true,
+		"/x/../**":                  false,
+		"/a/../**":                  false,
+		"/tmp/./../**":              false,
+		"x/../../../../../../../**": false,
+		"~/x/../../../../../../**":  false,
+		"x/../../*":                 false,
+		"/a//b":                     false,
+		"/a/b/":                     false,
+		"/a/./b":                    false,
+		"./a":                       false,
+		"../a":                      false,
+		"":                          false,
+		"/x/~/y":                    true, // "~" fuera del inicio es un literal más
+	} {
+		if got := exclrule.RepoRawClean(g); got != want {
+			t.Errorf("RepoRawClean(%q) = %v", g, got)
+		}
+	}
+}

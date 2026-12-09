@@ -208,7 +208,7 @@ literal brackets of a lockfile, escape them: in TOML single quotes `'lodash@4.17
   `"@types/node@* CVE-2024-12345 **"`. The version accepts only `*` and `?` (no `{ } [ ] \`), the lockfile accepts any
   glob; in these rules `*` does not cross spaces (use `**` for the lockfile). `repo` must contain at least one literal
   path component: `*`, `**`, `/**` or `**/*` are rejected (they would match every repository). In `deps.vulnerable`
-  rules, `repo` does not accept braces or brackets (`{`, `}`, `[`): alternations such as `{/**,/b}` can match every path. Advisory prefixes accepted:
+  rules, `repo` does not accept braces or brackets (`{`, `}`, `[`): alternations such as `{/**,/b}` can match every path. `repo` must also be a clean path: no empty, `.` or `..` components (so no trailing slash or `//`), because they collapse when the path is canonicalized (`/x/../**` would become `/**`); and after canonicalization it must keep at least one literal component. Advisory prefixes accepted:
   `GHSA-`, `CVE-`, `PYSEC-`, `OSV-`, `GO-`, `RUSTSEC-`; any other prefix is a configuration error (exit code 2).
 - **`gh.auth.broad_scopes`**: `until` is required and at most 366 days away, so the acceptance is reviewed at least once
   a year.

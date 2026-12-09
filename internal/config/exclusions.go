@@ -129,7 +129,10 @@ func (c *Config) normalizeExclusions(now time.Time, repoGlob func(string) (strin
 			if e.Repo == "" {
 				return fail("repo", "required for %s (a vulnerability cannot be accepted for every repository)", r.Check)
 			}
-			if !exclrule.RepoGlobAnchored(*r.Repo) {
+			if !exclrule.RepoRawClean(*r.Repo) {
+				return fail("repo", "for %s the path must not contain empty, \".\" or \"..\" components (nor a trailing slash)", r.Check)
+			}
+			if !exclrule.RepoGlobAnchored(*r.Repo) || !exclrule.RepoGlobAnchored(e.Repo) {
 				return fail("repo", "too broad for %s: it matches every path; give at least one literal path component", r.Check)
 			}
 			if e.Subject == "" {
