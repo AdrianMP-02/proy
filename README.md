@@ -205,7 +205,9 @@ literal brackets of a lockfile, escape them: in TOML single quotes `'lodash@4.17
 
 - **`deps.vulnerable`** (can be `high`/`critical`): `repo` and `until` (at most 366 days from today, UTC) are required,
   and `subject` must fix the **package and the advisory id literally**: `"lodash@* GHSA-35jh-r3h4-6jhm **"` or
-  `"@types/node@* CVE-2024-12345 **"`. Only the version and the lockfile accept wildcards. Advisory prefixes accepted:
+  `"@types/node@* CVE-2024-12345 **"`. The version accepts only `*` and `?` (no `{ } [ ] \`), the lockfile accepts any
+  glob; in these rules `*` does not cross spaces (use `**` for the lockfile). `repo` must contain at least one literal
+  path component: `*`, `**`, `/**` or `**/*` are rejected (they would match every repository). Advisory prefixes accepted:
   `GHSA-`, `CVE-`, `PYSEC-`, `OSV-`, `GO-`, `RUSTSEC-`; any other prefix is a configuration error (exit code 2).
 - **`gh.auth.broad_scopes`**: `until` is required and at most 366 days away, so the acceptance is reviewed at least once
   a year.
