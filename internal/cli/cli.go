@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -105,6 +106,9 @@ type globalFlags struct {
 	trustRepos bool
 	json       bool
 	failOn     string
+
+	showExcluded bool
+	noExclusions bool
 }
 
 // Execute ejecuta la CLI y devuelve el código de salida.
@@ -169,6 +173,8 @@ func (a *App) newRootCmd() *cobra.Command {
 		RunE:  func(cmd *cobra.Command, _ []string) error { return a.run(cmd, g, report.KindDoctor) },
 	}
 	doctor.Flags().StringVar(&g.failOn, "fail-on", "", "exit 1 when a finding has at least this severity: none|info|low|medium|high|critical (env PROY_FAIL_ON)")
+	doctor.Flags().BoolVar(&g.showExcluded, "show-excluded", false, "list every finding excluded by [[doctor.exclusions]] (high/critical ones are always listed) (env PROY_SHOW_EXCLUDED)")
+	doctor.Flags().BoolVar(&g.noExclusions, "no-exclusions", false, "ignore every [[doctor.exclusions]] rule in this run, for audits (env PROY_NO_EXCLUSIONS)")
 	root.AddCommand(status, doctor)
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageErr("%v", err) })
 	return root
@@ -203,8 +209,70 @@ func (a *App) loadConfig(cmd *cobra.Command, g *globalFlags) (*config.Config, er
 		fl.FailOn = &g.failOn
 	}
 	return config.Load(config.Options{
-		Flags: fl, Getenv: a.Getenv, UserConfigDir: a.UserConfigDir, Cwd: a.Cwd, Home: a.Home,
+		Flags: fl, Getenv: a.Getenv, UserConfigDir: a.UserConfigDir, Cwd: a.Cwd, Home: a.Home, Now: a.Now,
 	})
+}
+
+// boolOption resuelve un flag booleano de doctor: el flag gana a la variable de
+// entorno; una variable que no sea booleana es un error de uso.
+func (a *App) boolOption(cmd *cobra.Command, flag string, val bool, env string) (bool, error) {
+	if cmd.Flags().Changed(flag) {
+		return val, nil
+	}
+	if v := a.Getenv(env); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return false, usageErr("%s must be a boolean", env)
+		}
+		return b, nil
+	}
+	return val, nil
+}
+
+// splitExclusions separa las reglas vigentes de las caducadas con la fecha UTC
+// de hoy (ADR-0005 §1: caduca al terminar el día `until` en UTC) y avisa de
+// cada caducada. Las vigentes se pasan a doctor con su índice base 1.
+func (a *App) splitExclusions(rules []config.Exclusion) []doctor.Exclusion {
+	n := a.Now().UTC()
+	today := time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.UTC)
+	var live []doctor.Exclusion
+	for _, r := range rules {
+		if until, ok := r.UntilTime(); ok && until.Before(today) {
+			a.warn("warning: exclusion #%d (%s) expired on %s; its findings are reported again", r.Index, r.Check, *r.UntilString())
+			continue
+		}
+		live = append(live, doctor.Exclusion{
+			Index: r.Index, Check: r.Check, Repo: r.Repo, Subject: r.Subject, Reason: r.Reason, Until: r.UntilString(),
+		})
+	}
+	return live
+}
+
+// exclusionNotices escribe en stderr los avisos de las exclusiones aplicadas:
+// los excluidos high/critical, los rechazados por el control de ejecución y las
+// reglas vigentes que no casaron con nada (solo si su check terminó en ran).
+func (a *App) exclusionNotices(dr doctor.Result, live []doctor.Exclusion) {
+	high := 0
+	for _, e := range dr.Excluded {
+		if e.Finding.Severity == doctor.SevHigh || e.Finding.Severity == doctor.SevCritical {
+			high++
+		}
+	}
+	if high > 0 {
+		a.warn("warning: %d high/critical finding(s) excluded by configuration", high)
+	}
+	for _, w := range dr.Warnings {
+		a.warn("%s", w)
+	}
+	ran := map[string]bool{}
+	for _, c := range dr.ChecksRun {
+		ran[c.Check] = c.Status == doctor.StatusRan
+	}
+	for _, r := range live {
+		if ran[r.Check] && !dr.UsedRules[r.Index] {
+			a.warn("notice: exclusion #%d (%s) matched no finding", r.Index, r.Check)
+		}
+	}
 }
 
 // run es el cuerpo común de status y doctor: valida la configuración, el
@@ -271,6 +339,18 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 		report.SanitizeAll(&r, home)
 		out, rendered = r, func(w io.Writer) error { return report.RenderStatus(w, r) }
 	default:
+		showExcluded, err := a.boolOption(cmd, "show-excluded", g.showExcluded, "PROY_SHOW_EXCLUDED")
+		if err != nil {
+			return err
+		}
+		noExclusions, err := a.boolOption(cmd, "no-exclusions", g.noExclusions, "PROY_NO_EXCLUSIONS")
+		if err != nil {
+			return err
+		}
+		var live []doctor.Exclusion
+		if !noExclusions {
+			live = a.splitExclusions(cfg.Doctor.Exclusions)
+		}
 		r := report.NewDoctor(Version(), now, cfg.Offline)
 		gh := ghx.New(rn, cfg.GitHub.Host, cfg.GitHub.LongLivedBranches)
 		repos, err := status.Build(cmd.Context(), found.Repos, status.Options{
@@ -283,15 +363,19 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 		dr, err := doctor.Run(cmd.Context(), repos, doctor.Options{
 			Runner: rn, GH: gh, Offline: cfg.Offline, GitHubDisabled: !cfg.GitHub.Enabled,
 			LongLivedBranches: cfg.GitHub.LongLivedBranches, Checks: cfg.Doctor.Checks,
-			Deps: doctor.DepsOptions{Trusted: cfg.IsTrusted, OSV: cfg.Deps.OSV, OSVAllowPrivate: cfg.OSVAllowedPrivate},
+			Deps:       doctor.DepsOptions{Trusted: cfg.IsTrusted, OSV: cfg.Deps.OSV, OSVAllowPrivate: cfg.OSVAllowedPrivate},
+			Exclusions: live,
 		})
 		if err != nil {
 			return err
 		}
-		r.Repos, r.ChecksRun, r.Summary, r.Findings = dr.Repos, dr.ChecksRun, dr.Summary, dr.Findings
+		r.Repos, r.ChecksRun, r.Summary, r.Findings, r.Excluded = dr.Repos, dr.ChecksRun, dr.Summary, dr.Findings, dr.Excluded
 		code = a.doctorExit(dr, home, cfg.Doctor.FailOn)
+		a.exclusionNotices(dr, live)
 		report.SanitizeAll(&r, home)
-		out, rendered = r, func(w io.Writer) error { return report.RenderDoctor(w, r) }
+		out, rendered = r, func(w io.Writer) error {
+			return report.RenderDoctorOptions(w, r, report.RenderOptions{ShowExcluded: showExcluded})
+		}
 	}
 	if g.json {
 		if err := writeJSON(a.Stdout, out); err != nil {
