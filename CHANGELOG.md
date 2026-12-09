@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/). The JSON schema is versioned separately (`schema_version`).
 
+## [Unreleased]
+
+Planned as 0.2.0. The JSON schema goes from `1.0` to `1.1` (first MINOR since the freeze; additive only).
+
+### Added
+
+- `[[doctor.exclusions]]` in the configuration: silence specific `proy doctor` findings by `check`, `repo`,
+  `subject`, with a mandatory `reason` and an optional (sometimes mandatory) `until` date. Excluded findings do not
+  count for `--fail-on`, but they never disappear: `excluded[]` in the JSON, the `EXCLUDED` table and stderr warnings.
+  `deps.vulnerable` rules require `repo`, `until` (at most 366 days) and a `subject` with the package and the advisory
+  id spelled out; `gh.auth.broad_scopes` rules require `until`. A runtime control keeps any `high`/`critical` finding
+  that a non-strict rule matches. See ADR-0005 and the README.
+- `proy doctor --show-excluded` (env `PROY_SHOW_EXCLUDED`) and `--no-exclusions` (env `PROY_NO_EXCLUSIONS`).
+- JSON schema `1.1`: `doctor` gains `excluded[]` (not in the root `required`, so a 1.0 document still validates). A
+  test freezes the 1.0 schema and checks that every change stays additive.
+
+### Security
+
+- `deps.vulnerable` exclusion rules are stricter: `subject` must fix the package and the advisory id literally
+  (no braces, brackets or backslashes in those tokens), and `repo` must be anchored: it needs a literal path
+  component and does not accept braces or brackets (`{/**,/b,/**}` used to pass and matched every repository).
+- `deps.vulnerable` exclusion `repo` also rejects `.`, `..` and empty components, and must keep a literal component after
+  canonicalization (`/x/../**`, `x/../../**` and similar used to collapse to `/**` and matched every repository).
+
+### Fixed
+
+- A glob path with a trailing slash (`/a/b/`) no longer canonicalizes to `/a/b/b` when the last component does not exist.
+
+### Changed
+
+- `schema_version` is now `1.1`. The schemas are closed (`additionalProperties: false`): a 1.1 document does not
+  validate against a local copy of the 1.0 schema; validate with the schema of the version `schema_version` says.
+- The format of a check's `subject` is now part of the contract (exclusion globs match it): changing it is a
+  breaking change for those who use exclusions.
+- In CI do not load `--config` from an untrusted repository (the repository would choose which of its own
+  vulnerabilities are hidden); use `--no-exclusions` on third-party pull requests.
+
 ## [0.1.0] - 2026-12-07
 
 First release (phase 1). The JSON schema v1 (`schema/v1/`) is frozen with this version.

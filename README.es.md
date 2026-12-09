@@ -64,7 +64,9 @@ abajo. Sin ninguna configuración, proy escanea el **directorio actual** (profun
 
 Flags globales: `--config <fichero>` (env `PROY_CONFIG`), `--root`, `--repo`, `--offline` (env `PROY_OFFLINE`),
 `--trust-repos` (env `PROY_TRUST_REPOS`), `--json`. `doctor` añade `--fail-on none|info|low|medium|high|critical`
-(env `PROY_FAIL_ON`). Precedencia: flags > variables `PROY_*` > fichero de configuración > valores por defecto.
+(env `PROY_FAIL_ON`), `--show-excluded` (env `PROY_SHOW_EXCLUDED`) y `--no-exclusions` (env `PROY_NO_EXCLUSIONS`),
+ver [Excluir hallazgos](#excluir-hallazgos). Precedencia: flags > variables `PROY_*` > fichero de configuración >
+valores por defecto.
 
 ### Qué detecta `doctor`
 
@@ -98,7 +100,7 @@ ambos comandos:
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "kind": "doctor",
   "generated_at": "2026-01-10T10:00:00Z",
   "tool": { "name": "proy", "version": "v0.1.0" },
@@ -106,18 +108,25 @@ ambos comandos:
   "repos": [],
   "checks_run": [{ "check": "git.branch.orphan", "status": "ran", "reason": null }],
   "summary": { "total": 3, "by_severity": { "critical": 0, "high": 1, "medium": 0, "low": 2, "info": 0 } },
-  "findings": []
+  "findings": [],
+  "excluded": []
 }
 ```
 
 `kind` es `status` o `doctor`; `status` lleva `repos[]` con rama, upstream, ahead/behind, contadores de cambios,
 stash, último commit, remoto y `github` (estado y PRs abiertos) en lugar de `checks_run`, `summary` y `findings`.
+`doctor` lleva además `excluded[]` (desde 1.1): los hallazgos retirados por una regla de exclusión, cada uno con la
+regla que lo excluyó (`rule`, `reason`, `until`). `summary` y `findings` solo cuentan lo que **no** está excluido.
 Los JSON Schema están en [`schema/v1/`](schema/v1/) (`status.schema.json`, `doctor.schema.json`), generados desde
 los tipos de Go con `make schema`.
 
 **Compatibilidad:** `schema_version` es `MAJOR.MINOR`. El esquema v1 queda congelado con la versión 0.1.0: desde
 entonces solo hay cambios aditivos (MINOR), y un cambio incompatible implica un nuevo `schema/v2/`. Algunos campos
 son conjuntos abiertos (por ejemplo `github.status`): los consumidores deben tolerar valores desconocidos.
+
+**Esquema 1.1:** `excluded[]` es el primer cambio MINOR (aditivo). Un documento 1.0 sigue validando contra el esquema
+1.1, pero los esquemas son cerrados (`additionalProperties: false`), así que un documento 1.1 **no** valida contra una
+copia local del esquema 1.0: valida con el esquema de la versión que indica `schema_version`.
 
 ### Códigos de salida
 
@@ -166,7 +175,61 @@ osv_allow_private = []          # repos privados a los que se permite consultar 
 checks = ["git.branch.orphan", "git.branch.merged_pr_alive", "deps.outdated", "deps.vulnerable", "gh.auth.broad_scopes"]
 fail_on = "none"                # none | info | low | medium | high | critical
 timeout_seconds = 60            # por comando externo
+
+# Silenciar hallazgos conocidos (ver «Excluir hallazgos»); por defecto ninguno.
+# [[doctor.exclusions]]
+# check  = "deps.outdated"
+# repo   = "~/projects/admin"
+# subject = "npm:typescript"
+# reason = "TS7 aplazado"
+# until  = 2027-01-09
 ```
+
+#### Excluir hallazgos
+
+`[[doctor.exclusions]]` silencia **hallazgos concretos** de `proy doctor` (para silenciar un check entero usa
+`[doctor] checks`; para dejar repos fuera, `[scan] ignore`). Los excluidos no cuentan para `--fail-on` (código `1`)
+ni para `summary`, pero **nunca desaparecen en silencio**: salen en `excluded[]` del JSON, en la tabla `EXCLUDED`
+(`--show-excluded` los lista todos; los `high` y `critical` se listan siempre) y el recuento se imprime tras la tabla
+de hallazgos. Las reglas solo salen del fichero de configuración (ninguna variable ni flag añade reglas) y solo
+afectan a `doctor`; `status` las ignora.
+
+| Clave | Obligatoria | Significado |
+|---|---|---|
+| `check` | sí | Id exacto del check (sin comodines). |
+| `repo` | no (sí en `deps.vulnerable`) | Glob de ruta, mismo tratamiento que `trusted_repos`; se compara con la ruta canónica del repo. No se admite en `gh.auth.*` (checks globales). |
+| `subject` | no (sí en `deps.vulnerable`) | Glob sobre el `subject` del hallazgo. **`/` no es separador**: `*` y `**` casan cualquier cosa, también `/`. Funcionan `?`, `[...]`, `{a,b}` y el escape `\`. |
+| `reason` | sí | Motivo (1-200 caracteres, sin caracteres de control). Se muestra en la salida. |
+| `until` | no (sí en `deps.vulnerable` y `gh.auth.broad_scopes`) | Fecha local TOML **sin comillas** (`2027-01-09`): último día de vigencia, inclusive, comparado en **UTC** (la regla caduca al terminar el día UTC). Una cadena, una fecha con hora o una hora es un error. |
+
+Formato del subject: `deps.outdated` es `npm:<paquete>` o `pypi:<paquete>` (`npm:@types/*` casa todos los paquetes
+`@types/...`); `deps.vulnerable` es `<paquete>@<versión> <aviso> [<lockfile>]`; `gh.auth.broad_scopes` es `scopes`.
+Para casar los corchetes literales de un lockfile hay que escaparlos: en TOML con comillas simples
+`'lodash@4.17.20 GHSA-35jh-r3h4-6jhm \[frontend/package-lock.json\]'` (con comillas dobles la barra se duplica:
+`"\\["`).
+
+- **`deps.vulnerable`** (puede ser `high`/`critical`): `repo` y `until` (como mucho 366 días desde hoy, UTC) son
+  obligatorios y `subject` debe fijar **el paquete y el id del aviso literalmente**: `"lodash@* GHSA-35jh-r3h4-6jhm **"`
+  o `"@types/node@* CVE-2024-12345 **"`. Solo la versión y el lockfile admiten comodines. En las reglas de `deps.vulnerable`, `repo` no admite llaves ni
+  corchetes (`{`, `}`, `[`): una alternancia como `{/**,/b}` puede casar cualquier ruta, y `repo` necesita al menos un
+  componente de ruta literal. Prefijos de aviso admitidos:
+  `GHSA-`, `CVE-`, `PYSEC-`, `OSV-`, `GO-`, `RUSTSEC-`; cualquier otro es un error de configuración (código 2).
+- **`gh.auth.broad_scopes`**: `until` es obligatorio y como mucho a 366 días, para revisar la aceptación al menos una
+  vez al año.
+- **Control en ejecución:** un hallazgo `high`/`critical` solo lo excluye una regla con `subject` estricto y `until`,
+  sea cual sea su `check`. Si no, se queda en `findings`, cuenta para `--fail-on` y stderr dice
+  `warning: exclusion #K cannot exclude high/critical finding <id>: rule lacks subject/until`.
+- Una regla caducada no es un error: sus hallazgos vuelven y stderr lo avisa. `notice: exclusion #K (check) matched
+  no finding` ayuda a limpiar reglas obsoletas. `#K` es la posición de la regla en el fichero, desde 1 (el mismo número
+  que `excluded[].exclusion.rule` y la columna `RULE`).
+- Cada ejecución con una exclusión `high`/`critical` imprime en stderr
+  `warning: N high/critical finding(s) excluded by configuration`. `--no-exclusions` ignora todas las reglas en esa
+  ejecución: úsalo para auditar.
+
+**En CI, no cargues `--config` desde un repo no confiable** (por ejemplo, el checkout de un pull request externo): eso
+deja que el propio repo decida qué vulnerabilidades suyas se ocultan. Toma la configuración con exclusiones de un
+origen que controles (rama protegida, secreto del pipeline o un repo de configuración aparte) y ejecuta con
+`--no-exclusions` en los pull requests de terceros.
 
 ## Privacidad
 

@@ -294,13 +294,20 @@ func TestDoctorDepsZeroWrites(t *testing.T) {
 		}
 		return res
 	}
-	if code := app.Execute([]string{"doctor", "--json", "--trust-repos", "--root", filepath.Join(root, "repos")}); code != cli.ExitOK {
+	// Con exclusiones: aplicarlas
+	// tampoco escribe nada en los repos.
+	cfgPath := filepath.Join(root, "cfg.toml")
+	cfgBody := "config_version = 1\n[[doctor.exclusions]]\ncheck = \"deps.outdated\"\nsubject = \"pypi:*\"\nreason = \"zero-writes\"\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := app.Execute([]string{"doctor", "--json", "--trust-repos", "--config", cfgPath, "--root", filepath.Join(root, "repos")}); code != cli.ExitOK {
 		t.Fatalf("exit %d\n%s\n%s", code, errb.String(), out.String())
 	}
 	if err := schematest.Validate(report.KindDoctor, out.Bytes()); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	for _, want := range []string{`"subject": "npm:lodash"`, `"subject": "pypi:requests"`, `"check": "deps.vulnerable"`} {
+	for _, want := range []string{`"subject": "npm:lodash"`, `"subject": "pypi:requests"`, `"check": "deps.vulnerable"`, `"excluded": [`, `"reason": "zero-writes"`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("falta %s en la salida:\n%s", want, out.String())
 		}

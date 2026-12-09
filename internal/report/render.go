@@ -147,20 +147,104 @@ func RenderStatus(w io.Writer, r StatusReport) error {
 	return t.Flush()
 }
 
-// RenderDoctor escribe la tabla humana de doctor. FIX es el fix_hint (texto que
-// proy nunca ejecuta) o "-"; todo pasa por TerminalSafe.
+// RenderOptions son las opciones de la salida humana de doctor.
+type RenderOptions struct {
+	// ShowExcluded lista todos los excluidos (--show-excluded). Los de severidad
+	// high o critical se listan siempre (ADR-0005 §4).
+	ShowExcluded bool
+}
+
+// RenderDoctor escribe la tabla humana de doctor sin desplegar los excluidos
+// de severidad baja.
 func RenderDoctor(w io.Writer, r DoctorReport) error {
-	if len(r.Findings) == 0 {
+	return RenderDoctorOptions(w, r, RenderOptions{})
+}
+
+func isHigh(sev string) bool { return sev == "high" || sev == "critical" }
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// excludedSummary es la línea de resumen de los excluidos (siempre visible).
+func excludedSummary(ex []ExcludedFinding, showAll bool) string {
+	var crit, high int
+	for _, e := range ex {
+		switch e.Finding.Severity {
+		case "critical":
+			crit++
+		case "high":
+			high++
+		}
+	}
+	var parts []string
+	if crit > 0 {
+		parts = append(parts, fmt.Sprintf("%d critical", crit))
+	}
+	if high > 0 {
+		parts = append(parts, fmt.Sprintf("%d high", high))
+	}
+	line := fmt.Sprintf("%d %s excluded by configuration", len(ex), plural(len(ex), "finding", "findings"))
+	if len(parts) > 0 {
+		line += " (" + strings.Join(parts, ", ") + ")"
+	}
+	if showAll {
+		return line + "."
+	}
+	return line + ". Use --show-excluded to list them."
+}
+
+// RenderDoctorOptions escribe la tabla humana de doctor. FIX es el fix_hint
+// (texto que proy nunca ejecuta) o "-"; todo pasa por TerminalSafe, incluido
+// el reason de las exclusiones (viene del fichero de configuración).
+func RenderDoctorOptions(w io.Writer, r DoctorReport, o RenderOptions) error {
+	switch {
+	case len(r.Findings) == 0 && len(r.Excluded) == 0:
 		_, err := fmt.Fprintln(w, "No findings.")
 		return err
+	case len(r.Findings) == 0:
+		fmt.Fprintf(w, "No findings (%d excluded by configuration).\n", len(r.Excluded))
+	default:
+		t := tw(w)
+		fmt.Fprintln(t, "SEVERITY\tCHECK\tREPO\tSUBJECT\tMESSAGE\tFIX")
+		for _, f := range r.Findings {
+			fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\n", TerminalSafe(f.Severity), TerminalSafe(f.Check),
+				orDash(f.Repo), TerminalSafe(f.Subject), TerminalSafe(f.Message), orDash(f.FixHint))
+		}
+		if err := t.Flush(); err != nil {
+			return err
+		}
 	}
-	t := tw(w)
-	fmt.Fprintln(t, "SEVERITY\tCHECK\tREPO\tSUBJECT\tMESSAGE\tFIX")
-	for _, f := range r.Findings {
-		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\n", TerminalSafe(f.Severity), TerminalSafe(f.Check),
-			orDash(f.Repo), TerminalSafe(f.Subject), TerminalSafe(f.Message), orDash(f.FixHint))
+	if len(r.Excluded) == 0 {
+		return nil
 	}
-	return t.Flush()
+	var shown []ExcludedFinding
+	hidden := false
+	for _, e := range r.Excluded {
+		if o.ShowExcluded || isHigh(e.Finding.Severity) {
+			shown = append(shown, e)
+		} else {
+			hidden = true
+		}
+	}
+	if len(shown) > 0 {
+		t := tw(w)
+		fmt.Fprintln(t, "EXCLUDED")
+		fmt.Fprintln(t, "SEVERITY\tCHECK\tREPO\tSUBJECT\tRULE\tREASON\tUNTIL")
+		for _, e := range shown {
+			f := e.Finding
+			fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", TerminalSafe(f.Severity), TerminalSafe(f.Check),
+				orDash(f.Repo), TerminalSafe(f.Subject), e.Exclusion.Rule, TerminalSafe(e.Exclusion.Reason), orDash(e.Exclusion.Until))
+		}
+		if err := t.Flush(); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintln(w, excludedSummary(r.Excluded, !hidden))
+	return err
 }
 
 func derefOr(s *string) string {

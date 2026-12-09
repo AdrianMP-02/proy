@@ -64,7 +64,8 @@ With no configuration at all, proy scans the **current directory** (depth 3) and
 
 Global flags: `--config <file>` (env `PROY_CONFIG`), `--root`, `--repo`, `--offline` (env `PROY_OFFLINE`),
 `--trust-repos` (env `PROY_TRUST_REPOS`), `--json`. `doctor` adds `--fail-on none|info|low|medium|high|critical`
-(env `PROY_FAIL_ON`). Precedence: flags > `PROY_*` variables > config file > defaults.
+(env `PROY_FAIL_ON`), `--show-excluded` (env `PROY_SHOW_EXCLUDED`) and `--no-exclusions` (env `PROY_NO_EXCLUSIONS`),
+see [Excluding findings](#excluding-findings). Precedence: flags > `PROY_*` variables > config file > defaults.
 
 ### What `doctor` detects
 
@@ -96,7 +97,7 @@ for both commands:
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "kind": "doctor",
   "generated_at": "2026-01-10T10:00:00Z",
   "tool": { "name": "proy", "version": "v0.1.0" },
@@ -104,18 +105,25 @@ for both commands:
   "repos": [],
   "checks_run": [{ "check": "git.branch.orphan", "status": "ran", "reason": null }],
   "summary": { "total": 3, "by_severity": { "critical": 0, "high": 1, "medium": 0, "low": 2, "info": 0 } },
-  "findings": []
+  "findings": [],
+  "excluded": []
 }
 ```
 
 `kind` is `status` or `doctor`; `status` has `repos[]` with branch, upstream, ahead/behind, dirty counters, stash,
 last commit, remote and `github` (state and open PRs) instead of `checks_run`, `summary` and `findings`.
+`doctor` also has `excluded[]` (since 1.1): the findings removed by an exclusion rule, each with the rule that
+excluded it (`rule`, `reason`, `until`). `summary` and `findings` only count what is **not** excluded.
 The JSON Schemas are in [`schema/v1/`](schema/v1/) (`status.schema.json`, `doctor.schema.json`), generated from the Go
 types with `make schema`.
 
 **Compatibility:** `schema_version` is `MAJOR.MINOR`. The v1 schema is frozen with release 0.1.0: from then on only
 additive changes (MINOR) are made, and an incompatible change means a new `schema/v2/`. Some fields are open sets
 (for example `github.status`): consumers must tolerate unknown values.
+
+**Schema 1.1:** `excluded[]` is the first MINOR change (additive). A 1.0 document still validates against the 1.1
+schema, but the schemas are closed (`additionalProperties: false`), so a 1.1 document does **not** validate against a
+local copy of the 1.0 schema: validate with the schema of the version `schema_version` says.
 
 ### Exit codes
 
@@ -163,7 +171,60 @@ osv_allow_private = []          # private repos allowed to query api.osv.dev
 checks = ["git.branch.orphan", "git.branch.merged_pr_alive", "deps.outdated", "deps.vulnerable", "gh.auth.broad_scopes"]
 fail_on = "none"                # none | info | low | medium | high | critical
 timeout_seconds = 60            # per external command
+
+# Silence known findings (see "Excluding findings"); none by default.
+# [[doctor.exclusions]]
+# check  = "deps.outdated"
+# repo   = "~/projects/admin"
+# subject = "npm:typescript"
+# reason = "TS7 postponed"
+# until  = 2027-01-09
 ```
+
+#### Excluding findings
+
+`[[doctor.exclusions]]` silences **specific findings** of `proy doctor` (to silence a whole check use
+`[doctor] checks`; to leave repos out, `[scan] ignore`). Excluded findings do not count for `--fail-on` (exit code
+`1`) or for `summary`, but they **never disappear silently**: they are listed in `excluded[]` of the JSON, in the
+`EXCLUDED` table (`--show-excluded` lists all of them; `high` and `critical` ones are always listed) and the count is
+printed after the findings table. Rules only come from the config file (no variable or flag adds rules) and apply only
+to `doctor`; `status` ignores them.
+
+| Key | Required | Meaning |
+|---|---|---|
+| `check` | yes | Exact check id (no wildcards). |
+| `repo` | no (yes for `deps.vulnerable`) | Path glob, same treatment as `trusted_repos`; compared with the canonical path of the repo. Not allowed for `gh.auth.*` (global checks). |
+| `subject` | no (yes for `deps.vulnerable`) | Glob over the finding `subject`. **`/` is not a separator**: `*` and `**` match anything, including `/`. `?`, `[...]`, `{a,b}` and `\` escapes work. |
+| `reason` | yes | Why (1-200 characters, no control characters). Shown in the output. |
+| `until` | no (yes for `deps.vulnerable` and `gh.auth.broad_scopes`) | A TOML local date **without quotes** (`2027-01-09`): last day of validity, inclusive, compared in **UTC** (the rule expires when the UTC day ends). A string, a date-time or a time is an error. |
+
+Subject formats: `deps.outdated` is `npm:<pkg>` or `pypi:<pkg>` (`npm:@types/*` matches every `@types/...` package);
+`deps.vulnerable` is `<pkg>@<version> <advisory> [<lockfile>]`; `gh.auth.broad_scopes` is `scopes`. To match the
+literal brackets of a lockfile, escape them: in TOML single quotes `'lodash@4.17.20 GHSA-35jh-r3h4-6jhm \[frontend/package-lock.json\]'`
+(with double quotes the backslash is doubled: `"\\["`).
+
+- **`deps.vulnerable`** (can be `high`/`critical`): `repo` and `until` (at most 366 days from today, UTC) are required,
+  and `subject` must fix the **package and the advisory id literally**: `"lodash@* GHSA-35jh-r3h4-6jhm **"` or
+  `"@types/node@* CVE-2024-12345 **"`. The version accepts only `*` and `?` (no `{ } [ ] \`), the lockfile accepts any
+  glob; in these rules `*` does not cross spaces (use `**` for the lockfile). `repo` must contain at least one literal
+  path component: `*`, `**`, `/**` or `**/*` are rejected (they would match every repository). In `deps.vulnerable`
+  rules, `repo` does not accept braces or brackets (`{`, `}`, `[`): alternations such as `{/**,/b}` can match every path. `repo` must also be a clean path: no empty, `.` or `..` components (so no trailing slash or `//`), because they collapse when the path is canonicalized (`/x/../**` would become `/**`); and after canonicalization it must keep at least one literal component. Advisory prefixes accepted:
+  `GHSA-`, `CVE-`, `PYSEC-`, `OSV-`, `GO-`, `RUSTSEC-`; any other prefix is a configuration error (exit code 2).
+- **`gh.auth.broad_scopes`**: `until` is required and at most 366 days away, so the acceptance is reviewed at least once
+  a year.
+- **Runtime control:** a `high`/`critical` finding is only excluded by a rule with a strict `subject` and an `until`,
+  whatever its `check`. Otherwise it stays in `findings`, counts for `--fail-on` and stderr says
+  `warning: exclusion #K cannot exclude high/critical finding <id>: rule lacks subject/until`.
+- An expired rule is not an error: its findings come back and stderr says so. `notice: exclusion #K (check) matched
+  no finding` helps to clean up stale rules. `#K` is the position of the rule in the file, starting at 1 (the same
+  number as `excluded[].exclusion.rule` and the `RULE` column).
+- Every run with a `high`/`critical` exclusion prints `warning: N high/critical finding(s) excluded by configuration`
+  on stderr. `--no-exclusions` ignores every rule for that run: use it to audit.
+
+**In CI, do not load `--config` from an untrusted repository** (for example the checkout of an external pull request):
+that lets the repository decide which of its own vulnerabilities are hidden. Take the configuration with exclusions
+from a source you control (protected branch, pipeline secret or a separate configuration repository) and run with
+`--no-exclusions` on third-party pull requests.
 
 ## Privacy
 
