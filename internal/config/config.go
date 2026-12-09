@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/pelletier/go-toml/v2"
@@ -77,6 +78,12 @@ type Doctor struct {
 	Checks         []string `toml:"checks"`
 	FailOn         string   `toml:"fail_on"`
 	TimeoutSeconds int      `toml:"timeout_seconds"`
+
+	// RawExclusions recibe [[doctor.exclusions]] tal como viene del fichero;
+	// normalize lo valida y lo convierte en Exclusions. No lo uses.
+	RawExclusions []rawExclusion `toml:"exclusions"`
+	// Exclusions son las reglas validadas, en orden de aparición (Index base 1).
+	Exclusions []Exclusion `toml:"-"`
 }
 
 // Config es la configuración efectiva.
@@ -135,6 +142,9 @@ type Options struct {
 	Cwd func() (string, error)
 	// Home por defecto os.UserHomeDir (para expandir ~).
 	Home func() (string, error)
+	// Now por defecto time.Now; solo se usa para el horizonte de `until` de las
+	// exclusiones (ADR-0005 §5.2), en UTC.
+	Now func() time.Time
 }
 
 func invalid(format string, a ...any) error {
@@ -151,6 +161,9 @@ func Load(opts Options) (*Config, error) {
 	}
 	if opts.Home == nil {
 		opts.Home = os.UserHomeDir
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
 	}
 	cfg := Defaults()
 
@@ -210,7 +223,7 @@ func Load(opts Options) (*Config, error) {
 		cfg.Doctor.FailOn = *f.FailOn
 	}
 
-	if err := cfg.normalize(home, opts.Cwd); err != nil {
+	if err := cfg.normalize(home, opts.Cwd, opts.Now()); err != nil {
 		return nil, err
 	}
 	return &cfg, nil
@@ -321,7 +334,7 @@ func oneOf(v string, set []string) bool {
 	return false
 }
 
-func (c *Config) normalize(home string, cwd func() (string, error)) error {
+func (c *Config) normalize(home string, cwd func() (string, error), now time.Time) error {
 	if c.ConfigVersion != CurrentVersion {
 		return invalid("config_version must be %d (got %d)", CurrentVersion, c.ConfigVersion)
 	}
@@ -407,6 +420,16 @@ func (c *Config) normalize(home string, cwd func() (string, error)) error {
 		return err
 	}
 	if c.Deps.OSVAllowPrivate, err = globs("deps.osv_allow_private", c.Deps.OSVAllowPrivate, true); err != nil {
+		return err
+	}
+
+	if err := c.normalizeExclusions(now, func(g string) (string, error) {
+		out, err := globs("doctor.exclusions", []string{g}, true)
+		if err != nil {
+			return "", err
+		}
+		return out[0], nil
+	}); err != nil {
 		return err
 	}
 
