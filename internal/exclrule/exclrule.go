@@ -97,14 +97,22 @@ func NeutralizeSubject(s string) string {
 
 // RepoGlobAnchored indica si el glob de `repo` (tal como lo escribió el usuario)
 // tiene al menos un componente literal, es decir, no casa con cualquier ruta.
-// Ignora los componentes vacíos, ".", ".." y "~".
+// Ignora los componentes vacíos, ".", ".." y "~". Un componente es literal solo
+// si no tiene ningún metacarácter (la coma cuenta como tal, por las llaves).
+// Rechaza (no anclado) cualquier glob con `{`, `}` o `[`: la alternancia y las
+// clases pueden abarcar varios componentes (`{/**,/b,/**}` casa cualquier ruta
+// aunque `b,` parezca literal). Es conservador con los escapes `\{` y `\[`: se
+// rechazan aunque sean literales.
 func RepoGlobAnchored(g string) bool {
+	if strings.ContainsAny(g, "{}[") {
+		return false
+	}
 	for _, c := range strings.Split(g, "/") {
 		switch c {
 		case "", ".", "..", "~":
 			continue
 		}
-		if !strings.ContainsAny(c, globMeta) {
+		if !strings.ContainsAny(c, globMeta+",") {
 			return true
 		}
 	}

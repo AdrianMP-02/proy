@@ -122,6 +122,13 @@ func TestRepoGlobAnchored(t *testing.T) {
 		"{a,b}":           false,
 		"/{a,b}/**":       false,
 		"":                false,
+		"{/**,/b,/**}":    false,
+		"{/**,/b,}":       false,
+		"{/a,/b}":         false,
+		"/[a]/**":         false,
+		"/{a,b}/x":        false,
+		"/home/u/proy":    true,
+		"/home/u/a\\[b":   false,
 	} {
 		if got := exclrule.RepoGlobAnchored(g); got != want {
 			t.Errorf("RepoGlobAnchored(%q) = %v", g, got)

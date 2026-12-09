@@ -210,7 +210,9 @@ Para casar los corchetes literales de un lockfile hay que escaparlos: en TOML co
 
 - **`deps.vulnerable`** (puede ser `high`/`critical`): `repo` y `until` (como mucho 366 días desde hoy, UTC) son
   obligatorios y `subject` debe fijar **el paquete y el id del aviso literalmente**: `"lodash@* GHSA-35jh-r3h4-6jhm **"`
-  o `"@types/node@* CVE-2024-12345 **"`. Solo la versión y el lockfile admiten comodines. Prefijos de aviso admitidos:
+  o `"@types/node@* CVE-2024-12345 **"`. Solo la versión y el lockfile admiten comodines. En las reglas de `deps.vulnerable`, `repo` no admite llaves ni
+  corchetes (`{`, `}`, `[`): una alternancia como `{/**,/b}` puede casar cualquier ruta, y `repo` necesita al menos un
+  componente de ruta literal. Prefijos de aviso admitidos:
   `GHSA-`, `CVE-`, `PYSEC-`, `OSV-`, `GO-`, `RUSTSEC-`; cualquier otro es un error de configuración (código 2).
 - **`gh.auth.broad_scopes`**: `until` es obligatorio y como mucho a 366 días, para revisar la aceptación al menos una
   vez al año.

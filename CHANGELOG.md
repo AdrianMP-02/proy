@@ -20,6 +20,12 @@ Planned as 0.2.0. The JSON schema goes from `1.0` to `1.1` (first MINOR since th
 - JSON schema `1.1`: `doctor` gains `excluded[]` (not in the root `required`, so a 1.0 document still validates). A
   test freezes the 1.0 schema and checks that every change stays additive.
 
+### Security
+
+- `deps.vulnerable` exclusion rules are stricter: `subject` must fix the package and the advisory id literally
+  (no braces, brackets or backslashes in those tokens), and `repo` must be anchored: it needs a literal path
+  component and does not accept braces or brackets (`{/**,/b,/**}` used to pass and matched every repository).
+
 ### Changed
 
 - `schema_version` is now `1.1`. The schemas are closed (`additionalProperties: false`): a 1.1 document does not
