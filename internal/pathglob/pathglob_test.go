@@ -26,6 +26,9 @@ func TestCanonical(t *testing.T) {
 		"rel/dir":                "rel/dir",
 		"/no/existe/en/absoluto": "/no/existe/en/absoluto",
 		"/**/x":                  "/**/x",
+		"/no/existe/b/":          "/no/existe/b",
+		real + "/a/b/":           real + "/a/b",
+		real + "/a/nope/":        real + "/a/nope",
 	}
 	for in, want := range cases {
 		if got := pathglob.Canonical(in); got != want {

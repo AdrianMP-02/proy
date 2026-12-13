@@ -148,6 +148,9 @@ type Options struct {
 	Concurrency int
 	// Deps configura deps.outdated y deps.vulnerable.
 	Deps DepsOptions
+	// Exclusions son las reglas VIGENTES de [[doctor.exclusions]] (la CLI
+	// descarta las caducadas); vacío = no se excluye nada (ADR-0005 §2).
+	Exclusions []Exclusion
 }
 
 // Result es todo lo que doctor aporta al informe.
@@ -156,6 +159,13 @@ type Result struct {
 	ChecksRun []report.CheckRun
 	Summary   report.Summary
 	Findings  []report.Finding
+	// Excluded son los hallazgos retirados de Findings por una exclusión vigente.
+	Excluded []report.ExcludedFinding
+	// UsedRules son los índices (base 1) de las reglas que casaron con algún hallazgo.
+	UsedRules map[int]bool
+	// Warnings son avisos del control de ejecución de ADR-0005 §5.4 (ya con su
+	// prefijo "warning:"); la CLI los escribe en stderr.
+	Warnings []string
 }
 
 // HasCheckError indica si algún check terminó en error (código de salida 3).
@@ -175,7 +185,10 @@ func Run(ctx context.Context, repos []report.Repo, opts Options) (Result, error)
 		Runner: opts.Runner, GH: opts.GH, Offline: opts.Offline,
 		GitHubDisabled: opts.GitHubDisabled, LongLived: opts.LongLivedBranches, Deps: opts.Deps,
 	}
-	res := Result{Repos: make([]report.DoctorRepo, len(repos)), ChecksRun: []report.CheckRun{}, Findings: []report.Finding{}}
+	res := Result{
+		Repos: make([]report.DoctorRepo, len(repos)), ChecksRun: []report.CheckRun{}, Findings: []report.Finding{},
+		Excluded: []report.ExcludedFinding{}, UsedRules: map[int]bool{},
+	}
 	for i, rp := range repos {
 		canon := rp.Path
 		if real, err := filepath.EvalSymlinks(rp.Path); err == nil {
@@ -221,7 +234,13 @@ func Run(ctx context.Context, repos []report.Repo, opts Options) (Result, error)
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
+	canonical := make(map[string]string, len(env.Repos))
+	for _, re := range env.Repos {
+		canonical[re.Repo.Path] = re.Canonical
+	}
+	res.Findings, res.Excluded, res.UsedRules, res.Warnings = applyExclusions(res.Findings, canonical, opts.Exclusions)
 	sortFindings(res.Findings)
+	sortExcluded(res.Excluded)
 	res.Summary = summarize(res.Findings)
 	return res, nil
 }
@@ -286,28 +305,29 @@ func summarize(fs []report.Finding) report.Summary {
 // saneado de salida: SanitizeAll sustituye después $HOME por "~", y eso puede
 // hacer que lo mostrado no quede en orden alfabético estricto.
 func sortFindings(fs []report.Finding) {
+	sort.SliceStable(fs, func(i, j int) bool { return findingLess(fs[i], fs[j]) })
+}
+
+func findingLess(a, b report.Finding) bool {
 	repo := func(f report.Finding) string {
 		if f.Repo == nil {
 			return ""
 		}
 		return *f.Repo
 	}
-	sort.SliceStable(fs, func(i, j int) bool {
-		a, b := fs[i], fs[j]
-		if ra, rb := severityRank[a.Severity], severityRank[b.Severity]; ra != rb {
-			return ra > rb
-		}
-		if ra, rb := repo(a), repo(b); ra != rb {
-			return ra < rb
-		}
-		if a.Check != b.Check {
-			return a.Check < b.Check
-		}
-		if a.Subject != b.Subject {
-			return a.Subject < b.Subject
-		}
-		return a.ID < b.ID
-	})
+	if ra, rb := severityRank[a.Severity], severityRank[b.Severity]; ra != rb {
+		return ra > rb
+	}
+	if ra, rb := repo(a), repo(b); ra != rb {
+		return ra < rb
+	}
+	if a.Check != b.Check {
+		return a.Check < b.Check
+	}
+	if a.Subject != b.Subject {
+		return a.Subject < b.Subject
+	}
+	return a.ID < b.ID
 }
 
 // FindingID es el id estable de un hallazgo (ADR-0002 §4): sha256 truncado a 12

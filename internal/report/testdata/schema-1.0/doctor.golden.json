@@ -1,0 +1,154 @@
+{
+  "schema_version": "1.0",
+  "kind": "doctor",
+  "generated_at": "2026-12-06T10:16:00Z",
+  "tool": {
+    "name": "proy",
+    "version": "0.1.0"
+  },
+  "offline": false,
+  "repos": [
+    {
+      "path": "~/code/api",
+      "name": "api",
+      "errors": []
+    },
+    {
+      "path": "~/code/web",
+      "name": "web",
+      "errors": []
+    }
+  ],
+  "checks_run": [
+    {
+      "check": "gh.auth.broad_scopes",
+      "status": "ran",
+      "reason": null
+    },
+    {
+      "check": "git.branch.orphan",
+      "status": "ran",
+      "reason": null
+    },
+    {
+      "check": "git.branch.merged_pr_alive",
+      "status": "ran",
+      "reason": null
+    },
+    {
+      "check": "deps.outdated",
+      "status": "ran",
+      "reason": "skipped in 1 case(s): untrusted repo: python outdated requires trusted_repos or --trust-repos"
+    },
+    {
+      "check": "deps.vulnerable",
+      "status": "ran",
+      "reason": "osv-scanner 2.7.1; skipped in 1 case(s): private or unknown visibility; enable with osv_allow_private"
+    }
+  ],
+  "summary": {
+    "total": 6,
+    "by_severity": {
+      "critical": 0,
+      "high": 1,
+      "medium": 2,
+      "low": 2,
+      "info": 1
+    }
+  },
+  "findings": [
+    {
+      "id": "ae4fb4d10a28",
+      "check": "gh.auth.broad_scopes",
+      "severity": "medium",
+      "repo": null,
+      "subject": "scopes",
+      "message": "gh token has broader scopes than needed: delete_repo",
+      "evidence": {
+        "scopes_excess": [
+          "delete_repo"
+        ]
+      },
+      "fix_hint": null
+    },
+    {
+      "id": "8b165e137174",
+      "check": "git.branch.merged_pr_alive",
+      "severity": "medium",
+      "repo": "~/code/api",
+      "subject": "feat/auth-1",
+      "message": "PR #39 was merged but local branch 'feat/auth-1' still exists and has commits after the merge",
+      "evidence": {
+        "local_ahead_of_merge": true,
+        "merged_at": "2026-12-02T12:00:00Z",
+        "pr_number": 39
+      },
+      "fix_hint": null
+    },
+    {
+      "id": "b3112497db6d",
+      "check": "git.branch.merged_pr_alive",
+      "severity": "low",
+      "repo": "~/code/api",
+      "subject": "feat/auth-0",
+      "message": "PR #38 was merged but local branch 'feat/auth-0' still exists",
+      "evidence": {
+        "local_ahead_of_merge": false,
+        "merged_at": "2026-12-01T12:00:00Z",
+        "pr_number": 38
+      },
+      "fix_hint": "git branch -d -- 'feat/auth-0'"
+    },
+    {
+      "id": "e9fa13e539fd",
+      "check": "deps.vulnerable",
+      "severity": "high",
+      "repo": "~/code/web",
+      "subject": "lodash@4.17.15 GHSA-35jh-r3h4-6jhm [package-lock.json]",
+      "message": "lodash 4.17.15 is affected by GHSA-35jh-r3h4-6jhm",
+      "evidence": {
+        "advisory_ids": [
+          "GHSA-35jh-r3h4-6jhm"
+        ],
+        "ecosystem": "npm",
+        "fixed_in": [
+          "4.17.21"
+        ],
+        "manifest": "package-lock.json",
+        "package": "lodash",
+        "version": "4.17.15"
+      },
+      "fix_hint": null
+    },
+    {
+      "id": "590aba83fcee",
+      "check": "git.branch.orphan",
+      "severity": "low",
+      "repo": "~/code/web",
+      "subject": "spike/old-router",
+      "message": "Local branch 'spike/old-router' has no upstream and no pull request",
+      "evidence": {
+        "merged_into_default": false,
+        "reason": "no_upstream"
+      },
+      "fix_hint": null
+    },
+    {
+      "id": "c85f2e77e962",
+      "check": "deps.outdated",
+      "severity": "info",
+      "repo": "~/code/web",
+      "subject": "npm:vite",
+      "message": "vite 6.0.1 -\u003e 6.0.7 available",
+      "evidence": {
+        "current": "6.0.1",
+        "ecosystem": "npm",
+        "latest": "6.0.7",
+        "manifest": "package-lock.json",
+        "update_type": "patch",
+        "wanted": "6.0.7"
+      },
+      "fix_hint": null
+    }
+  ]
+}

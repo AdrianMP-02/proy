@@ -1,0 +1,104 @@
+# Exclusiones de doctor (ADR-0005) con un osv-scanner FALSO: un hallazgo high
+# excluido por una regla estricta no da código 1 pero nunca desaparece (aviso en
+# stderr, tabla EXCLUDED y JSON); --no-exclusions y la caducidad lo devuelven.
+env NO_COLOR=1
+env PATH=$WORK/bin:$MINPATH:$UTILS
+chmod 755 bin/osv-scanner
+chmod 755 bin/gh
+exec git init -q -b main repos/pub
+exec git -C repos/pub remote add origin https://github.com/o/pub.git
+exec sh -c 'echo vuln > bin/osv.mode; echo 2.7.1 > bin/osv.version'
+# until dinámico (hoy + 30 días, UTC); date de GNU o de BSD.
+exec sh -c 'D=$(date -u -d "+30 days" +%Y-%m-%d 2>/dev/null || date -u -v+30d +%Y-%m-%d); printf "[doctor]\nchecks = [\"deps.vulnerable\"]\n[[doctor.exclusions]]\ncheck = \"deps.vulnerable\"\nrepo = \"%s/repos/pub\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"no explotable\"\nuntil = %s\n" "$WORK" "$D" > cfg-ex.toml'
+
+# 1. Sin exclusiones: el hallazgo high da código 1.
+exec sh -c 'proy doctor --config cfg.toml --fail-on high --json --root $WORK/repos; echo code=$?'
+stdout 'code=1'
+stdout '"excluded": \[\]'
+
+# 2. Con la regla estricta: código 0, pero visible en JSON y avisado en stderr.
+exec sh -c 'proy doctor --config cfg-ex.toml --fail-on high --json --root $WORK/repos; echo code=$?'
+stdout 'code=0'
+stdout '"findings": \[\]'
+stdout '"total": 0'
+stdout '"excluded": \[\s+\{'
+stdout '"rule": 1'
+stdout '"reason": "no explotable"'
+stdout '"subject": "lodash@4.17.15 GHSA-35jh-r3h4-6jhm \[package-lock.json\]"'
+stderr 'warning: 1 high/critical finding\(s\) excluded by configuration'
+
+exec proy doctor --config cfg-ex.toml --fail-on high --json --root $WORK/repos
+jsonschema doctor stdout
+
+# 3. Salida humana: la fila de EXCLUDED sale aunque no se pase --show-excluded.
+exec proy doctor --config cfg-ex.toml --fail-on high --root $WORK/repos
+stdout 'No findings \(1 excluded by configuration\)\.'
+stdout 'EXCLUDED'
+stdout 'RULE'
+stdout 'no explotable'
+stdout '1 finding excluded by configuration \(1 high\)\.'
+! stdout 'Use --show-excluded'
+
+# 4. --no-exclusions (auditoría): vuelve el código 1 y excluded es [].
+exec sh -c 'proy doctor --config cfg-ex.toml --no-exclusions --fail-on high --json --root $WORK/repos; echo code=$?'
+stdout 'code=1'
+stdout '"excluded": \[\]'
+! stderr 'excluded by configuration'
+
+# 5. Regla caducada: el hallazgo vuelve (código 1) y hay aviso.
+exec sh -c 'printf "[doctor]\nchecks = [\"deps.vulnerable\"]\n[[doctor.exclusions]]\ncheck = \"deps.vulnerable\"\nrepo = \"%s/repos/pub\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"vieja\"\nuntil = 2020-01-01\n" "$WORK" > cfg-old.toml'
+exec sh -c 'proy doctor --config cfg-old.toml --fail-on high --json --root $WORK/repos; echo code=$?'
+stdout 'code=1'
+stderr 'exclusion #1 \(deps.vulnerable\) expired on 2020-01-01; its findings are reported again'
+
+# 6. Reglas de deps.vulnerable sin repo, subject estricto o until: código 2, sin ejecutar nada.
+exec sh -c 'printf "[[doctor.exclusions]]\ncheck = \"deps.vulnerable\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"x\"\nuntil = 2099-01-01\n" > cfg-bad.toml'
+! exec proy doctor --config cfg-bad.toml --json --root $WORK/repos
+stderr 'doctor.exclusions\[1\].repo'
+! stdout .
+exec sh -c 'printf "[[doctor.exclusions]]\ncheck = \"deps.vulnerable\"\nrepo = \"/x\"\nsubject = \"*@* * *\"\nreason = \"x\"\nuntil = 2099-01-01\n" > cfg-bad2.toml'
+! exec proy doctor --config cfg-bad2.toml --json --root $WORK/repos
+stderr 'exclusion #1: subject must contain a literal advisory id'
+
+# Cero escrituras en el repo analizado.
+exec sh -c 'ls -A repos/pub'
+! stdout 'node_modules|\.venv|cache|osv'
+
+-- cfg.toml --
+[doctor]
+checks = ["deps.vulnerable"]
+-- repos/pub/package-lock.json --
+{"lockfileVersion":3,"packages":{"node_modules/lodash":{"version":"4.17.15"}}}
+-- bin/vis/pub --
+{"visibility":"PUBLIC"}
+-- bin/gh --
+#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/gh.log"
+[ "$1 $2" = "repo view" ] && { cat "$d/vis/${4##*/}" 2>/dev/null || { echo "gh: HTTP 404" >&2; exit 1; }; exit 0; }
+echo '[]'
+-- bin/osv-scanner --
+#!/bin/sh
+d=$(dirname "$0")
+[ "$1" = "--version" ] && { printf 'osv-scanner version: %s\nosv-scanner-scalibr version: 0.5.3\n' "$(cat "$d/osv.version")"; exit 0; }
+{
+  echo "ARGS: $*"
+  echo "CWD: $(pwd -P)"
+} >> "$d/osv.log"
+lock=
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--config" ]; then { [ -f "$2" ] && [ ! -s "$2" ] && echo CONFIG-EMPTY || echo CONFIG-NOT-EMPTY; } >> "$d/osv.log"; fi
+  [ "$1" = "-L" ] && lock=$2
+  shift
+done
+case "$(cat "$d/osv.mode")" in
+  vuln) sed "s|@PATH@|$lock|" "$d/osv.vuln.json"; exit 1 ;;
+  clean) echo '{"results":[]}'; exit 0 ;;
+  err) echo "failed to fetch: network is unreachable" >&2; exit 127 ;;
+  empty) exit 0 ;;
+  sleep) exec sleep 30 ;;
+esac
+-- bin/osv.vuln.json --
+{"results":[{"source":{"path":"@PATH@","type":"lockfile"},"packages":[{"package":{"name":"lodash","version":"4.17.15","ecosystem":"npm"},
+ "groups":[{"ids":["GHSA-35jh-r3h4-6jhm"],"max_severity":"7.2"}],
+ "vulnerabilities":[{"id":"GHSA-35jh-r3h4-6jhm","affected":[{"package":{"name":"lodash"},"ranges":[{"events":[{"introduced":"0"},{"fixed":"4.17.21"}]}]}]}]}]}]}

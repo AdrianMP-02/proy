@@ -23,6 +23,9 @@ func Canonical(pattern string) string {
 		lit++
 	}
 	prefix := strings.Join(parts[:lit], string(filepath.Separator))
+	if prefix != "" {
+		prefix = filepath.Clean(prefix) // sin barra final: evita duplicar el último componente
+	}
 	rest := parts[lit:]
 	if prefix == "" {
 		prefix = string(filepath.Separator)

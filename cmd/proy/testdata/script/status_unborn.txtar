@@ -3,7 +3,7 @@
 exec git init -q -b trunk repos/fresh
 exec proy status --json --root $WORK/repos
 jsonschema status stdout
-stdout '"schema_version": "1.0"'
+stdout '"schema_version": "1.1"'
 stdout '"branch": "trunk"'
 stdout '"head": null'
 stdout '"last_commit": null'

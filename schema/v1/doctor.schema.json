@@ -83,6 +83,50 @@
       ],
       "type": "object"
     },
+    "ExcludedFinding": {
+      "additionalProperties": false,
+      "properties": {
+        "exclusion": {
+          "$ref": "#/$defs/Exclusion"
+        },
+        "finding": {
+          "$ref": "#/$defs/Finding"
+        }
+      },
+      "required": [
+        "finding",
+        "exclusion"
+      ],
+      "type": "object"
+    },
+    "Exclusion": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "rule": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "until": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "rule",
+        "reason",
+        "until"
+      ],
+      "type": "object"
+    },
     "Finding": {
       "additionalProperties": false,
       "properties": {
@@ -206,6 +250,12 @@
     "checks_run": {
       "items": {
         "$ref": "#/$defs/CheckRun"
+      },
+      "type": "array"
+    },
+    "excluded": {
+      "items": {
+        "$ref": "#/$defs/ExcludedFinding"
       },
       "type": "array"
     },

@@ -319,6 +319,16 @@ func goldenReport() report.DoctorReport {
 		Message:  "vite 6.0.1 -> 6.0.7 available",
 		Evidence: map[string]any{"ecosystem": "npm", "manifest": "package-lock.json", "current": "6.0.1", "wanted": "6.0.7", "latest": "6.0.7", "update_type": "patch"},
 	})
+	// Excluido por la regla 2 (ADR-0005): no cuenta en summary ni en findings.
+	until := "2027-01-09"
+	r.Excluded = []report.ExcludedFinding{{
+		Finding: report.Finding{
+			ID: doctor.FindingID(doctor.CheckOutdated, "/canon/web", "npm:typescript"), Check: doctor.CheckOutdated, Severity: "low", Repo: &web, Subject: "npm:typescript",
+			Message:  "typescript 6.0.3 -> 7.0.0 available",
+			Evidence: map[string]any{"ecosystem": "npm", "manifest": "package-lock.json", "current": "6.0.3", "wanted": "6.0.3", "latest": "7.0.0", "update_type": "major"},
+		},
+		Exclusion: report.Exclusion{Rule: 2, Reason: "TS7 aplazado (ADR-0004)", Until: &until},
+	}}
 	r.Summary = report.Summary{Total: 6, BySeverity: report.BySeverity{High: 1, Medium: 2, Low: 2, Info: 1}}
 	return r
 }

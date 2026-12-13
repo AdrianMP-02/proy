@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "kind": "doctor",
   "generated_at": "2026-12-06T10:16:00Z",
   "tool": {
@@ -149,6 +149,32 @@
         "wanted": "6.0.7"
       },
       "fix_hint": null
+    }
+  ],
+  "excluded": [
+    {
+      "finding": {
+        "id": "6b3489def80c",
+        "check": "deps.outdated",
+        "severity": "low",
+        "repo": "~/code/web",
+        "subject": "npm:typescript",
+        "message": "typescript 6.0.3 -\u003e 7.0.0 available",
+        "evidence": {
+          "current": "6.0.3",
+          "ecosystem": "npm",
+          "latest": "7.0.0",
+          "manifest": "package-lock.json",
+          "update_type": "major",
+          "wanted": "6.0.3"
+        },
+        "fix_hint": null
+      },
+      "exclusion": {
+        "rule": 2,
+        "reason": "TS7 aplazado (ADR-0004)",
+        "until": "2027-01-09"
+      }
     }
   ]
 }
