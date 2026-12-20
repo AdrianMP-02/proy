@@ -11,9 +11,10 @@ import (
 type ConfigFile struct {
 	// Path es la ruta (~/…) o null si no se cargó ningún fichero.
 	Path *string `json:"path" jsonschema:"oneof_type=string;null"`
-	// Source: default_path (ruta por defecto), flag (--config), env (PROY_CONFIG)
-	// o none (sin fichero).
-	Source string `json:"source" jsonschema:"enum=default_path,enum=flag,enum=env,enum=none"`
+	// Source es un string SIN enum, para poder añadir fuentes sin romper el
+	// contrato. Valores documentados: default_path (ruta por defecto), flag
+	// (--config), env (PROY_CONFIG) y none (sin fichero).
+	Source string `json:"source" jsonschema_description:"How the config file was chosen. Open set: consumers must tolerate unknown values. Documented values: default_path (default location), flag (--config), env (PROY_CONFIG), none (no file)."`
 }
 
 // ConfigSetting es el valor efectivo de una clave de configuración y su origen.

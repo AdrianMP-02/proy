@@ -72,12 +72,7 @@
           ]
         },
         "source": {
-          "enum": [
-            "default_path",
-            "flag",
-            "env",
-            "none"
-          ],
+          "description": "How the config file was chosen. Open set: consumers must tolerate unknown values. Documented values: default_path (default location), flag (--config), env (PROY_CONFIG), none (no file).",
           "type": "string"
         }
       },

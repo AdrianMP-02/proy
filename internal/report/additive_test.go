@@ -283,6 +283,14 @@ func TestConfigGoldenValidates(t *testing.T) {
 	if err := sch.Validate(inst); err != nil {
 		t.Errorf("origin es un string sin enum: %v", err)
 	}
+	// source tampoco tiene enum: una fuente nueva sigue validando.
+	_ = json.Unmarshal(raw, &d)
+	d["config_file"].(map[string]any)["source"] = "registry"
+	b, _ = json.Marshal(d)
+	inst, _ = jsonschema.UnmarshalJSON(bytes.NewReader(b))
+	if err := sch.Validate(inst); err != nil {
+		t.Errorf("source es un string sin enum: %v", err)
+	}
 	// Un documento de config no es válido como status ni como doctor.
 	for _, kind := range frozen10 {
 		if err := compile(t, kind).Validate(mustJSON(t, raw)); err == nil {
@@ -319,6 +327,10 @@ func TestConfigSchemaShape(t *testing.T) {
 	setting := cur["$defs"].(map[string]any)["ConfigSetting"].(map[string]any)["properties"].(map[string]any)
 	if _, ok := setting["origin"].(map[string]any)["enum"]; ok {
 		t.Error("origin no debe tener enum")
+	}
+	file := cur["$defs"].(map[string]any)["ConfigFile"].(map[string]any)["properties"].(map[string]any)
+	if _, ok := file["source"].(map[string]any)["enum"]; ok {
+		t.Error("source no debe tener enum")
 	}
 	if one, _ := setting["value"].(map[string]any)["oneOf"].([]any); len(one) != 4 {
 		t.Errorf("value debe ser oneOf de 4 tipos: %v", setting["value"])
