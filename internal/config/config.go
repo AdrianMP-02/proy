@@ -101,6 +101,13 @@ type Config struct {
 	TrustRepos  bool   `toml:"-"`
 	DefaultRoot bool   `toml:"-"` // se usó el directorio actual por falta de configuración
 	Path        string `toml:"-"` // fichero cargado ("" si no hubo)
+
+	// PathSource dice cómo se eligió Path (PathDefault, PathFlag, PathEnv) o
+	// PathNone si no se cargó ningún fichero.
+	PathSource string `toml:"-"`
+	// Origins da el origen del valor efectivo de cada clave de Settings, indexado
+	// por la clave TOML con puntos ("offline", "scan.roots"...).
+	Origins map[string]Origin `toml:"-"`
 }
 
 // Defaults devuelve los valores por defecto.
@@ -166,13 +173,20 @@ func Load(opts Options) (*Config, error) {
 		opts.Now = time.Now
 	}
 	cfg := Defaults()
+	cfg.Origins = defaultOrigins()
+	cfg.PathSource = PathNone
 
 	// 1. Fichero.
 	path, explicit := opts.Flags.ConfigPath, opts.Flags.ConfigPath != ""
+	source := PathFlag
 	if !explicit {
+		source = PathEnv
 		if p := opts.Getenv("PROY_CONFIG"); p != "" {
 			path, explicit = p, true
 		}
+	}
+	if !explicit {
+		source = PathDefault
 	}
 	home, _ := opts.Home()
 	if opts.UserConfigDir == nil {
@@ -198,6 +212,9 @@ func Load(opts Options) (*Config, error) {
 		if err := loadFile(path, &cfg, explicit); err != nil {
 			return nil, err
 		}
+		if cfg.Path != "" {
+			cfg.PathSource = source
+		}
 	}
 
 	// 2. Variables de entorno.
@@ -207,20 +224,26 @@ func Load(opts Options) (*Config, error) {
 
 	// 3. Flags.
 	f := opts.Flags
+	flagged := func(key, flag string) { cfg.Origins[key] = Origin{Kind: OriginFlag, Detail: flag} }
 	if f.Roots != nil {
 		cfg.Scan.Roots = f.Roots
+		flagged("scan.roots", "--root")
 	}
 	if f.Repos != nil {
 		cfg.Scan.Repos = f.Repos
+		flagged("scan.repos", "--repo")
 	}
 	if f.Offline != nil {
 		cfg.Offline = *f.Offline
+		flagged("offline", "--offline")
 	}
 	if f.TrustRepos != nil {
 		cfg.TrustRepos = *f.TrustRepos
+		flagged("trust_repos", "--trust-repos")
 	}
 	if f.FailOn != nil {
 		cfg.Doctor.FailOn = *f.FailOn
+		flagged("doctor.fail_on", "--fail-on")
 	}
 
 	if err := cfg.normalize(home, opts.Cwd, opts.Now()); err != nil {
@@ -250,6 +273,13 @@ func loadFile(path string, cfg *Config, mustExist bool) error {
 	if err := dec.Decode(cfg); err != nil {
 		return describeDecodeError(err)
 	}
+	// Los mismos bytes, ya validados, a un mapa genérico: solo para saber qué
+	// claves trae el fichero (origen file). Nunca se imprime.
+	var raw map[string]any
+	if err := toml.Unmarshal(data, &raw); err != nil {
+		return describeDecodeError(err)
+	}
+	cfg.markFileKeys(raw, path)
 	cfg.Path = path
 	return nil
 }
@@ -287,27 +317,35 @@ func describeDecodeError(err error) error {
 	return invalid("config file: %v", err)
 }
 
+// applyEnv aplica las variables PROY_* que proy reconoce (y solo esas) y anota
+// su origen. PROY_CONFIG se resuelve en Load; PROY_SHOW_EXCLUDED,
+// PROY_NO_EXCLUSIONS y PROY_NO_COMPACT no son claves de configuración.
 func applyEnv(cfg *Config, getenv func(string) string) error {
+	fromEnv := func(key, name string) { cfg.Origins[key] = Origin{Kind: OriginEnv, Detail: name} }
 	if v := getenv("PROY_ROOT"); v != "" {
 		cfg.Scan.Roots = filepath.SplitList(v)
+		fromEnv("scan.roots", "PROY_ROOT")
 	}
 	if v := getenv("PROY_REPO"); v != "" {
 		cfg.Scan.Repos = filepath.SplitList(v)
+		fromEnv("scan.repos", "PROY_REPO")
 	}
 	for _, b := range []struct {
-		name string
-		dst  *bool
-	}{{"PROY_OFFLINE", &cfg.Offline}, {"PROY_TRUST_REPOS", &cfg.TrustRepos}} {
+		name, key string
+		dst       *bool
+	}{{"PROY_OFFLINE", "offline", &cfg.Offline}, {"PROY_TRUST_REPOS", "trust_repos", &cfg.TrustRepos}} {
 		if v := getenv(b.name); v != "" {
 			p, err := strconv.ParseBool(v)
 			if err != nil {
 				return invalid("%s must be a boolean", b.name)
 			}
 			*b.dst = p
+			fromEnv(b.key, b.name)
 		}
 	}
 	if v := getenv("PROY_FAIL_ON"); v != "" {
 		cfg.Doctor.FailOn = v
+		fromEnv("doctor.fail_on", "PROY_FAIL_ON")
 	}
 	return nil
 }

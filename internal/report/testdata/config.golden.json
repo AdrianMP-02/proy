@@ -1,0 +1,165 @@
+{
+  "schema_version": "1.1",
+  "kind": "config",
+  "generated_at": "2026-12-06T10:15:00Z",
+  "tool": {
+    "name": "proy",
+    "version": "0.1.0-dev"
+  },
+  "config_file": {
+    "path": "~/.config/proy/config.toml",
+    "source": "default_path"
+  },
+  "settings": [
+    {
+      "key": "config_version",
+      "value": 1,
+      "origin": "file",
+      "origin_detail": "~/.config/proy/config.toml"
+    },
+    {
+      "key": "deps.osv",
+      "value": "auto",
+      "origin": "default",
+      "origin_detail": null
+    },
+    {
+      "key": "deps.osv_allow_private",
+      "value": [],
+      "origin": "default",
+      "origin_detail": null
+    },
+    {
+      "key": "deps.trusted_repos",
+      "value": [],
+      "origin": "default",
+      "origin_detail": null
+    },
+    {
+      "key": "doctor.checks",
+      "value": [
+        "git.branch.orphan",
+        "git.branch.merged_pr_alive",
+        "deps.outdated",
+        "deps.vulnerable",
+        "gh.auth.broad_scopes"
+      ],
+      "origin": "default",
+      "origin_detail": null
+    },
+    {
+      "key": "doctor.fail_on",
+      "value": "high",
+      "origin": "file",
+      "origin_detail": "~/.config/proy/config.toml"
+    },
+    {
+      "key": "doctor.timeout_seconds",
+      "value": 60,
+      "origin": "default",
+      "origin_detail": null
+    },
+    {
+      "key": "github.enabled",
+      "value": true,
+      "origin": "default",
+      "origin_detail": null
+    },
+    {
+      "key": "github.host",
+      "value": "github.com",
+      "origin": "default",
+      "origin_detail": null
+    },
+    {
+      "key": "github.long_lived_branches",
+      "value": [
+        "main",
+        "master",
+        "develop",
+        "dev",
+        "staging",
+        "release/*",
+        "hotfix/*"
+      ],
+      "origin": "default",
+      "origin_detail": null
+    },
+    {
+      "key": "offline",
+      "value": true,
+      "origin": "env",
+      "origin_detail": "PROY_OFFLINE"
+    },
+    {
+      "key": "scan.exclude",
+      "value": [
+        "**/node_modules",
+        "**/.venv",
+        "**/vendor",
+        "**/target",
+        "**/.cache"
+      ],
+      "origin": "default",
+      "origin_detail": null
+    },
+    {
+      "key": "scan.follow_symlinks",
+      "value": false,
+      "origin": "default",
+      "origin_detail": null
+    },
+    {
+      "key": "scan.ignore",
+      "value": [],
+      "origin": "default",
+      "origin_detail": null
+    },
+    {
+      "key": "scan.max_depth",
+      "value": 3,
+      "origin": "default",
+      "origin_detail": null
+    },
+    {
+      "key": "scan.repos",
+      "value": [],
+      "origin": "default",
+      "origin_detail": null
+    },
+    {
+      "key": "scan.roots",
+      "value": [
+        "~/code"
+      ],
+      "origin": "flag",
+      "origin_detail": "--root"
+    },
+    {
+      "key": "trust_repos",
+      "value": false,
+      "origin": "default",
+      "origin_detail": null
+    }
+  ],
+  "exclusions": [
+    {
+      "rule": 1,
+      "check": "gh.auth.broad_scopes",
+      "repo": null,
+      "subject": null,
+      "until": "2027-06-01",
+      "reason": "accepted",
+      "expired": false
+    },
+    {
+      "rule": 2,
+      "check": "deps.outdated",
+      "repo": "~/projects/admin",
+      "subject": "npm:typescript",
+      "until": "2026-12-01",
+      "reason": "TS7 postponed",
+      "expired": true
+    }
+  ]
+}

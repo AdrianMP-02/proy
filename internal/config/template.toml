@@ -1,0 +1,58 @@
+# proy starter configuration, printed by "proy init". proy never writes this file for you.
+#
+# Save this file as $XDG_CONFIG_HOME/proy/config.toml, or ~/.config/proy/config.toml if XDG_CONFIG_HOME is unset or not absolute.
+# Another file can be used with --config or PROY_CONFIG.
+#
+# Every setting below is commented out and shows its default value, unless a note says otherwise.
+# Uncomment only what you want to change. Unknown keys are an error: proy never reads
+# credentials from this file, so do not paste tokens here.
+# Precedence: flags > PROY_* environment variables > this file > defaults.
+# Run "proy config show" to see the effective value of every setting and where it comes from.
+
+config_version = 1
+
+# Disable every check that needs the network (same as --offline or PROY_OFFLINE).
+#offline = false
+
+#[scan]
+# Directories scanned for git repositories. Default: [] (then the current directory is scanned).
+#roots = ["~/code"]
+#max_depth = 3
+# true is rejected in phase 1: symlinks are never followed.
+#follow_symlinks = false
+#exclude = ["**/node_modules", "**/.venv", "**/vendor", "**/target", "**/.cache"]
+# Single repositories outside the roots. Default: [].
+#repos = ["~/dotfiles"]
+# Globs of repositories to skip. Default: [].
+#ignore = ["~/code/archive/**"]
+
+#[github]
+# false: gh is never invoked.
+#enabled = true
+#host = "github.com"
+# A PR whose head branch matches one of these globs cannot be the base of a stack.
+#long_lived_branches = ["main", "master", "develop", "dev", "staging", "release/*", "hotfix/*"]
+
+#[deps]
+# Repositories where the Python interpreter of .venv may run. Default: [].
+#trusted_repos = []
+# auto | online | offline | off
+#osv = "auto"
+# Private repositories allowed to query api.osv.dev. Default: [].
+#osv_allow_private = []
+
+#[doctor]
+#checks = ["git.branch.orphan", "git.branch.merged_pr_alive", "deps.outdated", "deps.vulnerable", "gh.auth.broad_scopes"]
+# none | info | low | medium | high | critical
+#fail_on = "none"
+# Seconds per external command.
+#timeout_seconds = 60
+
+# Silence a known finding. "reason" is required; "until" (a date, no quotes) is optional for most checks.
+# None by default; the example below is only a model.
+#[[doctor.exclusions]]
+#check = "deps.outdated"
+#repo = "~/projects/admin"
+#subject = "npm:typescript"
+#reason = "TS7 postponed"
+#until = 2027-01-09

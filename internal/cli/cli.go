@@ -147,7 +147,7 @@ func (a *App) newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "proy",
 		Short:         "Watch the state of your git repositories",
-		Long:          "proy reports the state of your local git repositories (status) and diagnoses branches and dependencies (doctor). It never writes to your repositories.",
+		Long:          "proy reports the state of your local git repositories (status) and diagnoses branches and dependencies (doctor). It never writes to your repositories. Use `proy init` to print a starter configuration.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       Version(),
@@ -175,7 +175,7 @@ func (a *App) newRootCmd() *cobra.Command {
 	doctor.Flags().StringVar(&g.failOn, "fail-on", "", "exit 1 when a finding has at least this severity: none|info|low|medium|high|critical (env PROY_FAIL_ON)")
 	doctor.Flags().BoolVar(&g.showExcluded, "show-excluded", false, "list every finding excluded by [[doctor.exclusions]] (high/critical ones are always listed) (env PROY_SHOW_EXCLUDED)")
 	doctor.Flags().BoolVar(&g.noExclusions, "no-exclusions", false, "ignore every [[doctor.exclusions]] rule in this run, for audits (env PROY_NO_EXCLUSIONS)")
-	root.AddCommand(status, doctor)
+	root.AddCommand(status, doctor, a.newInitCmd(), a.newConfigCmd(g))
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageErr("%v", err) })
 	return root
 }
@@ -286,6 +286,7 @@ func (a *App) run(cmd *cobra.Command, g *globalFlags, kind string) error {
 	if cfg.DefaultRoot {
 		if cfg.Path == "" {
 			a.warn("no configuration found; scanning the current directory (depth %d)", cfg.Scan.MaxDepth)
+			fmt.Fprintln(a.Stderr, HintInit)
 		} else {
 			a.warn("no roots or repos configured; scanning the current directory (depth %d)", cfg.Scan.MaxDepth)
 		}

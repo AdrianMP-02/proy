@@ -2,7 +2,9 @@ package cli_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -333,5 +335,62 @@ func TestDoctorDepsZeroWrites(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "SENTINEL")); err == nil {
 		t.Error("el python del .venv se ejecutó")
+	}
+}
+
+// treeSnapshot describe un árbol (ruta, modo, tamaño, mtime y sha256 de cada
+// fichero) para comprobar que un comando no escribe nada.
+func treeSnapshot(t *testing.T, root string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, p)
+		sum := ""
+		if fi.Mode().IsRegular() {
+			raw, err := os.ReadFile(p) //nolint:gosec // test
+			if err != nil {
+				return err
+			}
+			sum = fmt.Sprintf("%x", sha256.Sum256(raw))
+		}
+		fmt.Fprintf(&b, "%s %v %d %d %s\n", rel, fi.Mode(), fi.Size(), fi.ModTime().UnixNano(), sum)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// CERO ESCRITURAS (A1): `proy init` imprime la plantilla y no crea ni modifica
+// nada en el HOME, en el directorio de configuración ni en el cwd.
+func TestInitZeroWrites(t *testing.T) {
+	h, _ := strictHarness(t)
+	top := filepath.Dir(h.cwd) // contiene home, cwd y cfg
+	// Un fichero previo de configuración: tampoco se toca.
+	h.writeConfig(t, "config_version = 1\n")
+	before := treeSnapshot(t, top)
+	time.Sleep(20 * time.Millisecond)
+
+	if code := h.run("init"); code != cli.ExitOK {
+		t.Fatalf("exit %d: %s", code, h.stderr)
+	}
+	// Con XDG_CONFIG_HOME apuntando a un directorio inexistente tampoco crea nada.
+	h.env["XDG_CONFIG_HOME"] = filepath.Join(top, "no-existe")
+	if code := h.run("init"); code != cli.ExitOK {
+		t.Fatalf("exit %d con XDG inexistente: %s", code, h.stderr)
+	}
+	if after := treeSnapshot(t, top); after != before {
+		t.Errorf("proy init modificó el árbol\n--- antes\n%s\n--- después\n%s", before, after)
+	}
+	if !strings.HasPrefix(h.stdout.String(), "# proy starter configuration") {
+		t.Errorf("stdout: %q", h.stdout.String())
 	}
 }

@@ -11,6 +11,7 @@ const SchemaVersion = "1.1"
 const (
 	KindStatus = "status"
 	KindDoctor = "doctor"
+	KindConfig = "config"
 )
 
 // Tool identifica al emisor del informe.

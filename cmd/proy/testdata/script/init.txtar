@@ -1,0 +1,32 @@
+# proy init imprime la plantilla a stdout, sin escribir nada.
+exec proy init
+stdout '^# proy starter configuration'
+stdout '^config_version = 1$'
+stdout 'XDG_CONFIG_HOME'
+! stderr .
+# No crea ficheros en el directorio de trabajo.
+! exists config.toml
+
+# La salida se acepta como configuración.
+exec proy init
+cp stdout starter.toml
+env PROY_CONFIG=$WORK/starter.toml
+exec proy status --json --root $WORK/empty
+stdout '"kind": "status"'
+env PROY_CONFIG=
+
+# Flags y argumentos no admitidos: código 2 y stdout vacío.
+! exec proy init --json
+! stdout .
+stderr 'init does not accept --json'
+! exec proy init foo
+! stdout .
+! exec proy init --root $WORK
+! stdout .
+
+# Sin configuración, status añade la pista (sin ruta) tras el aviso.
+exec proy status --json
+stderr 'no configuration found'
+stderr '^hint: run "proy init" to print a starter config$'
+
+-- empty/.keep --

@@ -1,0 +1,56 @@
+# proy config show: valor efectivo y origen, solo lectura, sin gh ni procesos.
+exec proy config show --root $WORK/repos
+stdout '^config file: none$'
+stdout 'scan.roots +=.*\(flag --root\)'
+stdout 'offline +=.*\(default\)'
+! stderr .
+
+# Con el fichero por defecto (XDG_CONFIG_HOME) y variables PROY_*.
+cp ok.toml xdg/proy/config.toml
+env PROY_OFFLINE=1
+exec proy config show
+stdout 'doctor.fail_on +=.*"high".*\(file\)'
+stdout 'offline +=.*true.*\(env PROY_OFFLINE\)'
+stdout 'xdg/proy/config.toml \(default path\)'
+exec proy config show --json --offline=false
+stdout '"kind": "config"'
+stdout '"origin": "flag"'
+! stderr .
+exec proy config show --json
+cp stdout config.json
+jsonschema config config.json
+env PROY_OFFLINE=
+
+# Credenciales del entorno: ni nombre ni valor en la salida.
+env GH_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
+env AWS_SECRET_ACCESS_KEY=topsecretvalue
+exec proy config show
+! stdout 'GH_TOKEN'
+! stdout 'ghp_'
+! stdout 'topsecretvalue'
+! stdout 'AWS_SECRET'
+
+# Sin sobre de status/doctor: no lleva offline ni se valida como status.
+exec proy config show --json
+! stdout '"offline":'
+! jsonschema status config.json
+
+# Configuración inválida: código 2 y sin salida parcial.
+env PROY_CONFIG=$WORK/bad.toml
+! exec proy config show
+! stdout .
+stderr 'unknown key "wat"'
+env PROY_CONFIG=
+
+# --fail-on no existe en config show; init y config no se mezclan.
+! exec proy config show --fail-on high
+! stdout .
+
+-- ok.toml --
+config_version = 1
+[doctor]
+fail_on = "high"
+-- bad.toml --
+wat = 1
+-- repos/.keep --
+-- xdg/proy/.keep --

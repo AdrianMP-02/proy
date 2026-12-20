@@ -15,6 +15,7 @@ const SchemaBaseID = "https://github.com/AdrianMP-02/proy/schema/v1/"
 var SchemaFiles = map[string]string{
 	KindStatus: "status.schema.json",
 	KindDoctor: "doctor.schema.json",
+	KindConfig: "config.schema.json",
 }
 
 // GenerateSchema genera el JSON Schema (draft 2020-12) de un kind, con
@@ -27,6 +28,8 @@ func GenerateSchema(kind string) ([]byte, error) {
 		v, title = &StatusReport{}, "proy status (schema v1)"
 	case KindDoctor:
 		v, title = &DoctorReport{}, "proy doctor (schema v1)"
+	case KindConfig:
+		v, title = &ConfigReport{}, "proy config show (schema v1)"
 	default:
 		return nil, fmt.Errorf("kind desconocido: %q", kind)
 	}
@@ -48,6 +51,9 @@ func GenerateSchema(kind string) ([]byte, error) {
 	nullablePointers(generic)
 	optionalSince11Props(generic)
 	pinKind(generic, kind)
+	if kind == KindConfig {
+		configValueSchema(generic)
+	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
@@ -102,5 +108,27 @@ func optionalSince11Props(doc any) {
 	}
 	if len(req) > 0 {
 		root["required"] = kept
+	}
+}
+
+// configValueSchema declara settings[].value como oneOf de boolean, integer,
+// string y array de string (ADR-0006 §1.2, M4 del CTO): invopop emitiría un
+// esquema vacío para un campo any.
+func configValueSchema(doc any) {
+	root, _ := doc.(map[string]any)
+	defs, _ := root["$defs"].(map[string]any)
+	def, _ := defs["ConfigSetting"].(map[string]any)
+	props, _ := def["properties"].(map[string]any)
+	if _, ok := props["value"]; !ok {
+		return
+	}
+	props["value"] = map[string]any{
+		"oneOf": []any{
+			map[string]any{"type": "boolean"},
+			map[string]any{"type": "integer"},
+			map[string]any{"type": "string"},
+			map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		},
+		"description": "Effective value after normalisation (paths under $HOME as ~/...): boolean, integer, string or array of string.",
 	}
 }

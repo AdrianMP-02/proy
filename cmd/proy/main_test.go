@@ -43,13 +43,13 @@ func TestScripts(t *testing.T) {
 			return nil
 		},
 		Cmds: map[string]func(*testscript.TestScript, bool, []string){
-			// jsonschema <status|doctor> <fichero>: valida contra schema/v1.
+			// jsonschema <status|doctor|config> <fichero>: valida contra schema/v1.
 			"jsonschema": func(ts *testscript.TestScript, neg bool, args []string) {
 				if len(args) != 2 {
-					ts.Fatalf("uso: jsonschema <status|doctor> <fichero>")
+					ts.Fatalf("uso: jsonschema <status|doctor|config> <fichero>")
 				}
 				kind := args[0]
-				if kind != report.KindStatus && kind != report.KindDoctor {
+				if kind != report.KindStatus && kind != report.KindDoctor && kind != report.KindConfig {
 					ts.Fatalf("kind desconocido %q", kind)
 				}
 				err := schematest.Validate(kind, []byte(ts.ReadFile(args[1])))

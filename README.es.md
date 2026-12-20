@@ -57,6 +57,8 @@ proy status                  # estado git + PRs abiertos de todos tus repos
 proy doctor                  # ramas huérfanas, PRs fusionados con rama viva, dependencias
 proy status --json | jq .    # salida JSON con esquema versionado
 proy doctor --fail-on high   # código de salida 1 si hay un hallazgo con severidad >= high
+proy init > config.toml      # imprime una configuración inicial comentada (no escribe nada por sí mismo)
+proy config show             # valor efectivo de cada ajuste y de dónde viene
 ```
 
 Qué repos se escanean: `--root <dir>` (repetible), `--repo <dir>` (repetible) o el fichero de configuración de
@@ -113,12 +115,13 @@ ambos comandos:
 }
 ```
 
-`kind` es `status` o `doctor`; `status` lleva `repos[]` con rama, upstream, ahead/behind, contadores de cambios,
+`kind` es `status` o `doctor` (`proy config show --json` es un documento aparte, `kind` `config`, descrito en
+[Inspeccionar la configuración](#inspeccionar-la-configuración-proy-config-show)); `status` lleva `repos[]` con rama, upstream, ahead/behind, contadores de cambios,
 stash, último commit, remoto y `github` (estado y PRs abiertos) en lugar de `checks_run`, `summary` y `findings`.
 `doctor` lleva además `excluded[]` (desde 1.1): los hallazgos retirados por una regla de exclusión, cada uno con la
 regla que lo excluyó (`rule`, `reason`, `until`). `summary` y `findings` solo cuentan lo que **no** está excluido.
-Los JSON Schema están en [`schema/v1/`](schema/v1/) (`status.schema.json`, `doctor.schema.json`), generados desde
-los tipos de Go con `make schema`.
+Los JSON Schema están en [`schema/v1/`](schema/v1/) (`status.schema.json`, `doctor.schema.json`, `config.schema.json`),
+generados desde los tipos de Go con `make schema`.
 
 **Compatibilidad:** `schema_version` es `MAJOR.MINOR`. El esquema v1 queda congelado con la versión 0.1.0: desde
 entonces solo hay cambios aditivos (MINOR), y un cambio incompatible implica un nuevo `schema/v2/`. Algunos campos
@@ -126,7 +129,9 @@ son conjuntos abiertos (por ejemplo `github.status`): los consumidores deben tol
 
 **Esquema 1.1:** `excluded[]` es el primer cambio MINOR (aditivo). Un documento 1.0 sigue validando contra el esquema
 1.1, pero los esquemas son cerrados (`additionalProperties: false`), así que un documento 1.1 **no** valida contra una
-copia local del esquema 1.0: valida con el esquema de la versión que indica `schema_version`.
+copia local del esquema 1.0: valida con el esquema de la versión que indica `schema_version`. El documento nuevo
+`config` (`config.schema.json`) también es aditivo: sale solo del subcomando nuevo `config show` y no cambia ningún
+esquema existente. Lee `kind` antes de interpretar un documento.
 
 ### Códigos de salida
 
@@ -147,6 +152,16 @@ Si se dan varios, gana el de mayor prioridad: `2` > `4` > `3` > `1` > `0`.
 `--config` / `PROY_CONFIG`. Las claves desconocidas son un error (así nadie pega un `token = ...` creyendo que se
 usa: proy nunca lee credenciales de este fichero). Los valores siguientes son los de por defecto salvo que se indique
 otra cosa.
+
+#### Configuración inicial: `proy init`
+
+`proy init` imprime una plantilla comentada de `config.toml` por **stdout** y sale con 0. No crea ni modifica ningún
+fichero, no lanza procesos ni usa la red: proy sigue sin escribir nada en disco. Guarda tú la salida, por ejemplo
+`proy init > ~/.config/proy/config.toml` (crea antes el directorio). El fichero se lee de
+`$XDG_CONFIG_HOME/proy/config.toml` cuando `XDG_CONFIG_HOME` es una ruta absoluta y de
+`~/.config/proy/config.toml` en caso contrario (también en macOS). `init` no acepta argumentos y rechaza `--json`,
+`--config`, `--root`, `--repo`, `--offline` y `--trust-repos` con código de salida 2. Si no hay configuración,
+`status` y `doctor` terminan su aviso con `hint: run "proy init" to print a starter config` (por stderr).
 
 ```toml
 config_version = 1
@@ -184,6 +199,41 @@ timeout_seconds = 60            # por comando externo
 # reason = "TS7 aplazado"
 # until  = 2027-01-09
 ```
+
+#### Inspeccionar la configuración: `proy config show`
+
+`proy config show` imprime el valor **efectivo** de cada ajuste y de dónde viene, con la misma precedencia que el resto
+de comandos (flags > variables `PROY_*` > fichero de configuración > valores por defecto). Es de solo lectura: no
+lanza procesos, no usa la red y no escribe nada, así que funciona incluso sin `git`. Las credenciales y cualquier otra
+variable de entorno no aparecen nunca en su salida: solo se miran las variables `PROY_*` que proy reconoce.
+
+```
+$ PROY_OFFLINE=1 proy config show --root ~/code
+config file: ~/.config/proy/config.toml (default path)
+config_version          = 1                    (file)
+doctor.fail_on          = "high"               (file)
+offline                 = true                 (env PROY_OFFLINE)
+scan.roots              = ["~/code"]           (flag --root)
+trust_repos             = false                (default)
+...
+```
+
+Los orígenes son `default`, `file`, `env` (con el nombre de la variable) y `flag` (con el nombre del flag). Una clave
+presente en el fichero tiene origen `file` aunque valga lo mismo que el valor por defecto. Los valores se muestran ya
+normalizados (rutas bajo tu directorio personal como `~/…`). La primera línea dice qué fichero se cargó (`default
+path`, `flag --config`, `env PROY_CONFIG`) o `none`. Tras los ajustes se listan las reglas `[[doctor.exclusions]]`,
+vigentes y caducadas. `config show` solo acepta los flags globales: **un `--fail-on` pasado a `doctor` sustituye a
+`doctor.fail_on` en esa ejecución** y `config show` no puede saberlo, así que `doctor.fail_on` nunca muestra el origen
+`flag`. `PROY_SHOW_EXCLUDED`, `PROY_NO_EXCLUSIONS` y `PROY_NO_COMPACT` son opciones de presentación de `doctor`, no
+ajustes, y no se listan. Una configuración inválida da el mismo error y el código 2 que `status` y `doctor`, sin
+salida parcial.
+
+Con `--json` el documento tiene `kind` `config` y su propio esquema, `schema/v1/config.schema.json`: `config_file`
+(`path`, `source`: `default_path`, `flag`, `env` o `none`), `settings[]` (`key`, `value`, `origin`, `origin_detail`) y
+`exclusions[]`. `value` es un booleano, un entero, una cadena o una lista de cadenas; `origin` es un conjunto abierto
+(valores documentados: `default`, `file`, `env`, `flag`) y `origin_detail` es la ruta del fichero, la variable o el
+flag (`null` para `default`). No lleva el campo `offline` del sobre de status/doctor: el `offline` efectivo es un
+ajuste más. Los repos resueltos todavía no se listan.
 
 #### Excluir hallazgos
 
