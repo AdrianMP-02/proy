@@ -138,6 +138,8 @@ func RepoLiteralDepth(canonical string) int {
 	}
 	n := 0
 	for _, c := range strings.Split(canonical[1:], "/") {
+		// Cortar en un componente vacío es seguro: RepoRawClean ya rechaza antes
+		// los vacíos (y la barra final) en las reglas de HighSeverityChecks.
 		if c == "" || strings.ContainsAny(c, globMeta) {
 			break
 		}

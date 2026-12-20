@@ -193,7 +193,9 @@ func num(v ver, i int) int {
 // updateType clasifica el salto de current a latest. newer es false si latest
 // no es posterior a current (no hay nada que actualizar). Nota: con CalVer
 // (2024.1 -> 2025.1) y con 0.x (0.5 -> 0.6) «major» y «minor» no significan lo
-// que en semver; se documenta en el README.
+// que en semver; se documenta en el README. Si current o latest no se pueden
+// interpretar devuelve (UpdateUnknown, false): una versión no parseable nunca es
+// un hallazgo, en npm ni en Python (A6).
 func updateType(current, latest string) (typ string, newer bool) {
 	c, okC := parseVer(current)
 	l, okL := parseVer(latest)

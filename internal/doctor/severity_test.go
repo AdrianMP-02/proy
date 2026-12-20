@@ -79,7 +79,7 @@ func TestMaxSeverityPerCheck(t *testing.T) {
 	for _, ahead := range []bool{false, true} {
 		dir := newRepo(t)
 		head := branchWithCommit(t, dir, "feature")
-		mergeModes[0].merge(t, dir)
+		mergeModes[mergeCommitMode].merge(t, dir)
 		if ahead {
 			gittest.Git(t, dir, "checkout", "-q", "feature")
 			gittest.Write(t, dir, "later.txt", "later\n")

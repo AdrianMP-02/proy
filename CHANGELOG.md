@@ -39,6 +39,9 @@ Planned as 0.2.0. The JSON schema goes from `1.0` to `1.1` (first MINOR since th
 
 - `deps.outdated` no longer reports a false `info` finding with `update_type: "unknown"` for npm dependencies whose
   version is `git` or `linked`: a version that cannot be parsed is skipped with a note and never produces a finding.
+- `updateType` contract change: a version that cannot be parsed now yields no finding (`unknown`, not newer) in Python
+  as well as npm. Python entries with such a version are skipped with the same note as npm (`NoteBadVersion`) instead
+  of being dropped silently or reported as `unknown`.
 - A glob path with a trailing slash (`/a/b/`) no longer canonicalizes to `/a/b/b` when the last component does not exist.
 
 ### Changed
