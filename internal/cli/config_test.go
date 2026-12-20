@@ -503,3 +503,30 @@ func TestConfigShowNeutralisesControlCharacters(t *testing.T) {
 		}
 	}
 }
+
+// `config` a secas muestra la ayuda (código 0); un subcomando desconocido es un
+// error de uso (código 2) sin salida por stdout.
+func TestConfigUnknownSubcommand(t *testing.T) {
+	for _, args := range [][]string{{"config", "foo"}, {"config", "shwo"}, {"config", "show", "extra"}} {
+		h := newHarness(t, goodGit)
+		if code := h.run(args...); code != cli.ExitUsage {
+			t.Errorf("%v: exit %d, quiero 2", args, code)
+		}
+		if h.stdout.Len() != 0 {
+			t.Errorf("%v: stdout no vacío: %q", args, h.stdout)
+		}
+		if !strings.Contains(h.stderr.String(), "unknown command") {
+			t.Errorf("%v: stderr sin «unknown command»: %q", args, h.stderr)
+		}
+	}
+}
+
+func TestConfigBareShowsHelp(t *testing.T) {
+	h := newHarness(t, goodGit)
+	if code := h.run("config"); code != cli.ExitOK {
+		t.Fatalf("exit %d: %s", code, h.stderr)
+	}
+	if !strings.Contains(h.stdout.String(), "show") {
+		t.Errorf("la ayuda debe listar show: %q", h.stdout)
+	}
+}

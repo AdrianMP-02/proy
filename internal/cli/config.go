@@ -15,6 +15,9 @@ func (a *App) newConfigCmd(g *globalFlags) *cobra.Command {
 		Use:   "config",
 		Short: "Inspect the configuration",
 		Args:  cobra.NoArgs,
+		// Sin RunE cobra imprimiría la ayuda con código 0 también ante un
+		// subcomando desconocido; así `config foo` es un error de uso (2).
+		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	cfg.AddCommand(&cobra.Command{
 		Use:   "show",
@@ -62,7 +65,7 @@ func (a *App) configShow(cmd *cobra.Command, g *globalFlags) error {
 		r.Exclusions = append(r.Exclusions, configExclusion(e, today))
 	}
 
-	home, _ := a.Home()
+	home, _ := a.Home() // como status y doctor: sin HOME no se abrevia nada, no es un error
 	report.SanitizeAll(&r, home)
 	if g.json {
 		if err := writeJSON(a.Stdout, r); err != nil {
