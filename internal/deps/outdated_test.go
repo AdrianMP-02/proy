@@ -322,6 +322,22 @@ func TestPythonNeverInstalls(t *testing.T) {
 	}
 }
 
+// Contrato A6: una versión que pasa la regex pero no se interpreta se omite con nota.
+func TestPythonUnparseableVersionIsSkippedWithNote(t *testing.T) {
+	for _, v := range []string{"weird", "x!1.0"} {
+		t.Run(v, func(t *testing.T) {
+			dir := pyRepo(t, true)
+			out := `[{"name":"requests","version":"2.25.0","latest_version":"` + v + `"}]`
+			fr := &fakeRunner{h: func(runner.Request) (runner.Result, error) { return ok(out, 0) }}
+			res := deps.New(deps.Options{Runner: fr, Trusted: func(string) bool { return true }}).Outdated(context.Background(), []deps.Target{target(dir)})
+			r := res[0][0]
+			if r.Status != "ran" || len(r.Findings) != 0 || len(r.Notes) != 1 || r.Notes[0] != deps.NoteBadVersion {
+				t.Fatalf("%+v", r)
+			}
+		})
+	}
+}
+
 func TestPythonOutdatedErrors(t *testing.T) {
 	dir := pyRepo(t, true)
 	for name, h := range map[string]func(runner.Request) (runner.Result, error){
