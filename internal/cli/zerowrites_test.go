@@ -379,10 +379,13 @@ func TestInitZeroWrites(t *testing.T) {
 	before := treeSnapshot(t, top)
 	time.Sleep(20 * time.Millisecond)
 
-	for _, args := range [][]string{{"init"}, {"init"}} {
-		if code := h.run(args...); code != cli.ExitOK {
-			t.Fatalf("exit %d: %s", code, h.stderr)
-		}
+	if code := h.run("init"); code != cli.ExitOK {
+		t.Fatalf("exit %d: %s", code, h.stderr)
+	}
+	// Con XDG_CONFIG_HOME apuntando a un directorio inexistente tampoco crea nada.
+	h.env["XDG_CONFIG_HOME"] = filepath.Join(top, "no-existe")
+	if code := h.run("init"); code != cli.ExitOK {
+		t.Fatalf("exit %d con XDG inexistente: %s", code, h.stderr)
 	}
 	if after := treeSnapshot(t, top); after != before {
 		t.Errorf("proy init modificó el árbol\n--- antes\n%s\n--- después\n%s", before, after)

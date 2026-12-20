@@ -1,7 +1,6 @@
 package config
 
 import (
-	"slices"
 	"sort"
 )
 
@@ -103,6 +102,10 @@ func defaultOrigins() map[string]Origin {
 // fichero. raw es el documento decodificado a un mapa genérico: SOLO se usa para
 // saber qué claves existen y nunca se imprime (condición A2 del CISO).
 func (c *Config) markFileKeys(raw map[string]any, path string) {
+	known := make(map[string]struct{})
+	for _, k := range SettingKeys() {
+		known[k] = struct{}{}
+	}
 	var walk func(m map[string]any, prefix string)
 	walk = func(m map[string]any, prefix string) {
 		for k, v := range m {
@@ -110,7 +113,8 @@ func (c *Config) markFileKeys(raw map[string]any, path string) {
 				walk(sub, prefix+k+".")
 				continue
 			}
-			if key := prefix + k; slices.Contains(SettingKeys(), key) {
+			key := prefix + k
+			if _, ok := known[key]; ok {
 				c.Origins[key] = Origin{Kind: OriginFile, Detail: path}
 			}
 		}
