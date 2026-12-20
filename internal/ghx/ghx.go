@@ -251,6 +251,9 @@ var (
 	msgRepoRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 )
 
+// samlRe detecta SAML/SSO como palabra entera en el stderr (en minúsculas).
+var samlRe = regexp.MustCompile(`\b(saml|sso)\b`)
+
 // slugForMessage devuelve "owner/repo" si ambos pasan el patrón; si no,
 // "this repository". Nunca viene del stderr de gh sino del remoto ya parseado
 // (sin userinfo ni host).
@@ -269,6 +272,10 @@ func classifyFailure(res runner.Result, owner, repo string) Result {
 	switch {
 	case strings.Contains(msg, "rate limit"):
 		return fail(StatusRateLimited, CodeRateLimited, "GitHub API rate limit exceeded")
+	case strings.Contains(msg, "http 403") && samlRe.MatchString(msg):
+		return fail(StatusError, CodeError, fmt.Sprintf(
+			`GitHub denied access to %s: the organisation requires SSO authorisation for this token (check "gh auth status")`,
+			slugForMessage(owner, repo)))
 	case strings.Contains(msg, "could not resolve to a repository"), strings.Contains(msg, "http 404"):
 		return fail(StatusError, CodeError, fmt.Sprintf(
 			`GitHub returned "not found" for %s: it may not exist or may have been renamed (check "git remote -v"), or this gh login may lack access to it (check "gh auth status")`,

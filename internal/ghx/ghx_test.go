@@ -487,3 +487,44 @@ func TestGeneric403KeepsGhFailed(t *testing.T) {
 		t.Errorf("403 genérico cambió: %+v err=%+v", res, res.Err)
 	}
 }
+
+const ssoMsg = `GitHub denied access to %s: the organisation requires SSO authorisation for this token (check "gh auth status")`
+
+func TestSAMLForbiddenGivesSSOMessage(t *testing.T) {
+	token := "ghp" + "_" + strings.Repeat("abcdefghi", 4)
+	cases := map[string]string{
+		"saml":                   "HTTP 403: Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.",
+		"sso":                    "HTTP 403: Forbidden. Authorize this token for SSO at https://github.com/orgs/o/sso " + token,
+		"saml y texto de 404":    "HTTP 403: SAML enforcement; Could not resolve to a Repository; HTTP 404",
+		"saml con repo en texto": "HTTP 403: SAML enforcement for repos/o/r (HTTP 404 Not Found)",
+	}
+	for name, stderr := range cases {
+		res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte(stderr)}, "o", "r")
+		if res.Status != ghx.StatusError || res.Err == nil || res.Err.Code != ghx.CodeError {
+			t.Errorf("%s: estado o código: %+v err=%+v", name, res, res.Err)
+			continue
+		}
+		if want := fmt.Sprintf(ssoMsg, "o/r"); res.Err.Message != want {
+			t.Errorf("%s:\n got %q\nwant %q", name, res.Err.Message, want)
+		}
+	}
+	res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte("HTTP 403: SAML")}, "o/x", "r")
+	if want := fmt.Sprintf(ssoMsg, "this repository"); res.Err.Message != want {
+		t.Errorf("slug inválido: %q", res.Err.Message)
+	}
+}
+
+func TestSAMLRateLimitStillWins(t *testing.T) {
+	res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte("HTTP 403: API rate limit exceeded; SAML SSO")}, "o", "r")
+	if res.Status != ghx.StatusRateLimited || res.Err.Code != ghx.CodeRateLimited {
+		t.Errorf("rate limit debe ir antes: %+v", res.Err)
+	}
+}
+
+func TestSAMLWordsAreNotSubstrings(t *testing.T) {
+	// "sso" dentro de otra palabra (p. ej. "assorted") no es SSO.
+	res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte("HTTP 403: assorted failures")}, "o", "r")
+	if res.Err.Message != "gh failed (exit 1)" {
+		t.Errorf("403 genérico cambió: %q", res.Err.Message)
+	}
+}
