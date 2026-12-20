@@ -128,7 +128,7 @@ func TestExclusionsInvalid(t *testing.T) {
 		// Defensa en profundidad: componentes .././vacíos y anclaje sobre el glob canónico.
 		{"vuln repo dotdot root", "check = \"deps.vulnerable\"\nrepo = \"/x/../**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
 		{"vuln repo dotdot a", "check = \"deps.vulnerable\"\nrepo = \"/a/../**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
-		{"vuln repo dot dotdot", "check = \"deps.vulnerable\"\nrepo = \"/tmp/./../**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
+		{"vuln repo dot dotdot", "check = \"deps.vulnerable\"\nrepo = \"/srv/./../**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
 		{"vuln repo dotdot many rel", "check = \"deps.vulnerable\"\nrepo = \"x/../../../../../../../../**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
 		{"vuln repo dotdot many home", "check = \"deps.vulnerable\"\nrepo = \"~/x/../../../../../../../**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
 		{"vuln repo dotdot star", "check = \"deps.vulnerable\"\nrepo = \"x/../../*\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
@@ -245,7 +245,7 @@ func TestExclusionsGlobLengthCountsRunes(t *testing.T) {
 }
 
 func TestExclusionsAnchoredRepoStillValid(t *testing.T) {
-	for _, repo := range []string{"/home/u/**", "/home/u/proy", "/home/u", "~/Proyectos/api", "/srv/repos/*"} {
+	for _, repo := range []string{"/srv/u/**", "/srv/u/proy", "/srv/u", "~/Proyectos/api", "/srv/repos/*"} {
 		_, err := loadExcl(t, rule+"check = \"deps.vulnerable\"\nrepo = '"+repo+"'\nsubject = 'lodash@* GHSA-35jh-r3h4-6jhm **'\nreason = \"r\"\nuntil = 2027-02-01\n")
 		if err != nil {
 			t.Errorf("%s: %v", repo, err)
@@ -268,6 +268,8 @@ const vulnRule = rule + "check = \"deps.vulnerable\"\nsubject = 'lodash@* GHSA-3
 // A6: el repo de una regla de HighSeverityChecks exige prefijo absoluto de al menos dos directorios literales.
 // Cada caso fija el mensaje esperado: A6 rechaza por prefijo/profundidad; antes lo hacen
 // RepoRawClean (componentes vacíos, «.», «..», barra final) y RepoGlobAnchored (sin literal).
+// Se usa /srv y no /home: en macOS /home es un enlace (a /System/Volumes/Data/home) y la
+// profundidad se mide sobre el glob canónico, así que /home/*/x contaría más directorios literales.
 func TestExclusionsHighSeverityRepoAnchoring(t *testing.T) {
 	const (
 		depth = "must start with an absolute prefix of at least two directories"
@@ -275,15 +277,15 @@ func TestExclusionsHighSeverityRepoAnchoring(t *testing.T) {
 		broad = "too broad"
 	)
 	for _, tc := range []struct{ repo, msg string }{
-		{"/home/*/x", depth},
-		{"/home/**", depth},
+		{"/srv/*/x", depth},
+		{"/srv/**", depth},
 		{"/*/u/proy", depth},
 		{"/**/proy", depth},
 		{"/a", depth},
 		{"/a/*", depth},
 		{"proy/**", depth},
 		{"api/**", depth},
-		{`/home/u\*/x`, depth},
+		{`/srv/u\*/x`, depth},
 		{"./api", clean},
 		{"//", clean},
 		{"/./", clean},
@@ -299,7 +301,7 @@ func TestExclusionsHighSeverityRepoAnchoring(t *testing.T) {
 			t.Errorf("%s: esperaba %q, obtuve %v", tc.repo, tc.msg, err)
 		}
 	}
-	for _, repo := range []string{"/home/u", "/home/u/**", "~/Proyectos/api", "/srv/repos/*"} {
+	for _, repo := range []string{"/srv/u", "/srv/u/**", "~/Proyectos/api", "/srv/repos/*"} {
 		if _, err := loadExcl(t, vulnRule+"repo = '"+repo+"'\n"); err != nil {
 			t.Errorf("%s: %v", repo, err)
 		}
@@ -335,7 +337,7 @@ func TestExclusionsHighSeverityRepoThroughSymlinkIsRejected(t *testing.T) {
 
 // El anclaje solo afecta a HighSeverityChecks: el resto de checks conserva repo relativo y poco profundo.
 func TestExclusionsLowSeverityRepoNotDepthChecked(t *testing.T) {
-	for _, repo := range []string{"/a", "api/**", "/home/*/x"} {
+	for _, repo := range []string{"/a", "api/**", "/srv/*/x"} {
 		if _, err := loadExcl(t, rule+"check = \"deps.outdated\"\nrepo = '"+repo+"'\nreason = \"r\"\n"); err != nil {
 			t.Errorf("%s: %v", repo, err)
 		}
