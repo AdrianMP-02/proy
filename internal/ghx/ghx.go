@@ -160,7 +160,7 @@ func (c *Client) fetch(ctx context.Context, rm *report.Remote, state string) Res
 		c.cache[key] = e
 	}
 	c.mu.Unlock()
-	e.once.Do(func() { e.res = c.query(ctx, req, target, state) })
+	e.once.Do(func() { e.res = c.query(ctx, req, target, state, rm.Owner, rm.Repo) })
 	return clone(e.res)
 }
 
@@ -199,7 +199,7 @@ func fail(status, code, msg string) Result {
 	return Result{Status: status, PRs: []report.PR{}, Err: &report.RepoError{Code: code, Message: msg}}
 }
 
-func (c *Client) query(ctx context.Context, req runner.Request, target, state string) Result {
+func (c *Client) query(ctx context.Context, req runner.Request, target, state, owner, repo string) Result {
 	res, err := c.rn.Run(ctx, req)
 	switch {
 	case errors.Is(err, runner.ErrToolMissing):
@@ -212,7 +212,7 @@ func (c *Client) query(ctx context.Context, req runner.Request, target, state st
 		return fail(StatusError, CodeError, "gh could not be run")
 	}
 	if res.ExitCode != 0 {
-		return classifyFailure(res)
+		return classifyFailure(res, owner, repo)
 	}
 	limit := PRLimit
 	if state == stateMerged {
@@ -243,15 +243,64 @@ func (c *Client) query(ctx context.Context, req runner.Request, target, state st
 	return Result{Status: StatusOK, PRs: prs}
 }
 
+// Patrones de ADR-0006 §4 para interpolar owner/repo en un mensaje. Solo
+// msgOwnerRe es más laxo que ownerRe (admite un guion inicial); msgRepoRe
+// coincide con repoRe. Solo deciden si el texto es seguro de mostrar, no si
+// es un slug que `gh` acepte.
+var (
+	msgOwnerRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}$`)
+	msgRepoRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+)
+
+// samlWordRe detecta "saml" o "sso" como token aislado: entre espacios, signos
+// de puntuación o los extremos, y nunca pegado a guion o barra (`sso-service`,
+// `my-sso`, `repos/o/sso-app` no cuentan). Go no tiene lookaround, de ahí las
+// clases explícitas a ambos lados.
+var samlWordRe = regexp.MustCompile("(?:^|[\\s.,;:!?()\\[\\]{}\"'`])(?:saml|sso)(?:$|[\\s.,;:!?()\\[\\]{}\"'`])")
+
+// isSAML decide si el stderr (ya en minúsculas) describe un bloqueo por
+// SAML/SSO: una frase inequívoca (también en los errores GraphQL de `gh pr
+// list`, que no traen "HTTP 403") o un 403 con "saml"/"sso" como token.
+func isSAML(msg string) bool {
+	for _, phrase := range []string{"saml enforcement", "single sign-on", "saml sso"} {
+		if strings.Contains(msg, phrase) {
+			return true
+		}
+	}
+	return strings.Contains(msg, "http 403") && samlWordRe.MatchString(msg)
+}
+
+// slugForMessage devuelve "owner/repo" si ambos pasan el patrón; si no,
+// "this repository". Nunca viene del stderr de gh sino del remoto ya parseado
+// (sin userinfo ni host).
+func slugForMessage(owner, repo string) string {
+	if !msgOwnerRe.MatchString(owner) || !msgRepoRe.MatchString(repo) || repo == "." || repo == ".." {
+		return "this repository"
+	}
+	return owner + "/" + repo
+}
+
 // classifyFailure interpreta un `gh` que salió con error. Los mensajes del
-// informe son FIJOS: el stderr de gh no se copia (puede traer URLs o rutas).
-func classifyFailure(res runner.Result) Result {
+// informe son FIJOS: el stderr de gh no se copia (puede traer URLs o rutas);
+// owner/repo solo se interpolan si pasan slugForMessage.
+func classifyFailure(res runner.Result, owner, repo string) Result {
 	msg := strings.ToLower(res.SafeStderr())
 	switch {
 	case strings.Contains(msg, "rate limit"):
 		return fail(StatusRateLimited, CodeRateLimited, "GitHub API rate limit exceeded")
+	case isSAML(msg) && owner == "" && repo == "":
+		return fail(StatusError, CodeError, `GitHub denied access: the organisation requires SSO authorisation for this token (check "gh auth status")`)
+	case isSAML(msg):
+		return fail(StatusError, CodeError, fmt.Sprintf(
+			`GitHub denied access to %s: the organisation requires SSO authorisation for this token (check "gh auth status")`,
+			slugForMessage(owner, repo)))
+	case (strings.Contains(msg, "could not resolve to a repository") || strings.Contains(msg, "http 404")) && owner == "" && repo == "":
+		// Sin repo (p. ej. la consulta de scopes): texto neutro, sin `git remote -v`.
+		return fail(StatusError, CodeError, `GitHub returned "not found" for this request: this gh login may lack access to it (check "gh auth status")`)
 	case strings.Contains(msg, "could not resolve to a repository"), strings.Contains(msg, "http 404"):
-		return fail(StatusError, CodeError, "repository not found or not accessible with this gh login")
+		return fail(StatusError, CodeError, fmt.Sprintf(
+			`GitHub returned "not found" for %s: it may not exist or may have been renamed (check "git remote -v"), or this gh login may lack access to it (check "gh auth status")`,
+			slugForMessage(owner, repo)))
 	case res.ExitCode == 4, strings.Contains(msg, "gh auth login"),
 		strings.Contains(msg, "http 401"), strings.Contains(msg, "bad credentials"):
 		return fail(StatusGHUnauthenticated, CodeUnauthenticated, "gh is not authenticated (run 'gh auth login'); PRs are not shown")

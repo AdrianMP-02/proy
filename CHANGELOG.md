@@ -52,6 +52,18 @@ Planned as 0.2.0. The JSON schema goes from `1.0` to `1.1` (first MINOR since th
   breaking change for those who use exclusions.
 - In CI do not load `--config` from an untrusted repository (the repository would choose which of its own
   vulnerabilities are hidden); use `--no-exclusions` on third-party pull requests.
+- The `gh_error` message for a GitHub "not found" (HTTP 404 / "Could not resolve to a Repository") now names both
+  possible causes (the repository does not exist or was renamed, or the `gh` login lacks access) and the next steps
+  (`git remote -v`, `gh auth status`), with `owner/repo` taken from the parsed remote (never credentials or host).
+  GitHub returns the same 404 for both causes, so no new error code is added: `errors[].code` stays `gh_error`,
+  `github.status` stays `error` and the exit code stays 3. Only the human text changes.
+- A `gh` failure caused by SAML/SSO enforcement now gives `gh_error` with "GitHub denied access to <owner>/<repo>:
+  the organisation requires SSO authorisation for this token (check "gh auth status")" instead of the generic
+  `gh failed (exit N)`. It is recognised from the phrases `SAML enforcement`, `single sign-on` or `SAML SSO` (this
+  covers the GraphQL errors of `gh pr list`, which carry no `HTTP 403`), or from an `HTTP 403` together with `saml`
+  or `sso` as an isolated word (not part of `sso-service`, `repos/o/sso-app`, `assorted`...). The stderr is never
+  copied; rate limits are still classified first, SAML wins over "not found", and a generic 403 is unchanged.
+  The `gh auth` scopes check, which has no repository, uses a neutral text without "this repository" or `git remote -v`.
 
 ## [0.1.0] - 2026-12-07
 

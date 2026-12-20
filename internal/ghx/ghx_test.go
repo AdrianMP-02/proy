@@ -410,3 +410,164 @@ func TestRealRunnerRejectsNothingWeSend(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+const notFoundMsg = `GitHub returned "not found" for %s: it may not exist or may have been renamed (check "git remote -v"), or this gh login may lack access to it (check "gh auth status")`
+
+func TestNotFoundMessageIsActionable(t *testing.T) {
+	stderrs := map[string]string{
+		"http 404":     "HTTP 404: Not Found (https://api.github.com/repos/x/y)",
+		"graphql 404":  "GraphQL: Could not resolve to a Repository with the name 'x/y'. (repository)",
+		"con ghp":      "HTTP 404: Not Found ghp" + "_" + strings.Repeat("abcdefghi", 4),
+		"minusculas":   "http 404",
+		"sin contexto": "Could not resolve to a Repository",
+	}
+	for name, stderr := range stderrs {
+		res := ghx.New(newFake(runner.Result{ExitCode: 1, Stderr: []byte(stderr)}, nil), "github.com", nil).
+			PullRequests(context.Background(), rm("o", "r"))
+		if res.Status != ghx.StatusError || res.Err == nil || res.Err.Code != ghx.CodeError {
+			t.Errorf("%s: estado o código cambiados: %+v err=%+v", name, res, res.Err)
+			continue
+		}
+		if want := fmt.Sprintf(notFoundMsg, "o/r"); res.Err.Message != want {
+			t.Errorf("%s: mensaje\n got: %q\nwant: %q", name, res.Err.Message, want)
+		}
+	}
+}
+
+func TestClassifySlugValidation(t *testing.T) {
+	cases := []struct {
+		owner, repo, want string
+	}{
+		{"o", "r", "o/r"},
+		{"My-Org", "my.repo_1-x", "My-Org/my.repo_1-x"},
+		{"o/x", "r", "this repository"},
+		{"o", "r/x", "this repository"},
+		{"u:SECRET@o", "r", "this repository"},
+		{"o", "r\x1b[31m", "this repository"},
+		{"o", "r\n", "this repository"},
+		{"", "r", "this repository"},
+		{"o", "", "this repository"},
+		{"o", ".", "this repository"},
+		{"o", "..", "this repository"},
+		{strings.Repeat("a", 40), "r", "this repository"},
+		{"o", strings.Repeat("r", 101), "this repository"},
+	}
+	for _, c := range cases {
+		res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte("HTTP 404")}, c.owner, c.repo)
+		if want := fmt.Sprintf(notFoundMsg, c.want); res.Err == nil || res.Err.Message != want {
+			t.Errorf("%q/%q: got %+v want %q", c.owner, c.repo, res.Err, want)
+		}
+	}
+}
+
+func TestFailureBranchOrderKeepsCauses(t *testing.T) {
+	cases := []struct {
+		name, stderr string
+		exit         int
+		status, code string
+	}{
+		{"rate limit con 403 y 404", "HTTP 403: API rate limit exceeded; HTTP 404", 1, ghx.StatusRateLimited, ghx.CodeRateLimited},
+		{"401", "HTTP 401: Bad credentials", 1, ghx.StatusGHUnauthenticated, ghx.CodeUnauthenticated},
+		{"red", "dial tcp: lookup api.github.com: no such host", 1, ghx.StatusOffline, ghx.CodeNetwork},
+	}
+	for _, c := range cases {
+		res := ghx.ClassifyFailure(runner.Result{ExitCode: c.exit, Stderr: []byte(c.stderr)}, "o", "r")
+		if res.Status != c.status || res.Err == nil || res.Err.Code != c.code {
+			t.Errorf("%s: %+v err=%+v", c.name, res, res.Err)
+		}
+		if res.Err != nil && strings.Contains(res.Err.Message, "not found") {
+			t.Errorf("%s: cae en not found: %q", c.name, res.Err.Message)
+		}
+	}
+}
+
+func TestGeneric403KeepsGhFailed(t *testing.T) {
+	res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte("HTTP 403: Forbidden (https://api.github.com/x)")}, "o", "r")
+	if res.Status != ghx.StatusError || res.Err == nil || res.Err.Code != ghx.CodeError || res.Err.Message != "gh failed (exit 1)" {
+		t.Errorf("403 genérico cambió: %+v err=%+v", res, res.Err)
+	}
+}
+
+const ssoMsg = `GitHub denied access to %s: the organisation requires SSO authorisation for this token (check "gh auth status")`
+
+func TestSAMLForbiddenGivesSSOMessage(t *testing.T) {
+	token := "ghp" + "_" + strings.Repeat("abcdefghi", 4)
+	cases := map[string]string{
+		"saml":                   "HTTP 403: Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.",
+		"sso":                    "HTTP 403: Forbidden. Authorize this token for SSO at https://github.com/orgs/o/sso " + token,
+		"saml y texto de 404":    "HTTP 403: SAML enforcement; Could not resolve to a Repository; HTTP 404",
+		"saml con repo en texto": "HTTP 403: SAML enforcement for repos/o/r (HTTP 404 Not Found)",
+	}
+	for name, stderr := range cases {
+		res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte(stderr)}, "o", "r")
+		if res.Status != ghx.StatusError || res.Err == nil || res.Err.Code != ghx.CodeError {
+			t.Errorf("%s: estado o código: %+v err=%+v", name, res, res.Err)
+			continue
+		}
+		if want := fmt.Sprintf(ssoMsg, "o/r"); res.Err.Message != want {
+			t.Errorf("%s:\n got %q\nwant %q", name, res.Err.Message, want)
+		}
+	}
+	res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte("HTTP 403: SAML")}, "o/x", "r")
+	if want := fmt.Sprintf(ssoMsg, "this repository"); res.Err.Message != want {
+		t.Errorf("slug inválido: %q", res.Err.Message)
+	}
+}
+
+func TestSAMLRateLimitStillWins(t *testing.T) {
+	res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte("HTTP 403: API rate limit exceeded; SAML SSO")}, "o", "r")
+	if res.Status != ghx.StatusRateLimited || res.Err.Code != ghx.CodeRateLimited {
+		t.Errorf("rate limit debe ir antes: %+v", res.Err)
+	}
+}
+
+func TestSAMLWithoutHTTP403GivesSSOMessage(t *testing.T) {
+	// `gh pr list` usa GraphQL: el error no trae "HTTP 403".
+	cases := map[string]string{
+		"graphql saml":             "GraphQL: Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization. (repository)",
+		"single sign-on":           "GraphQL: Authorize this token with single sign-on first",
+		"saml sso":                 "error: saml sso required",
+		"saml y could not resolve": "GraphQL: SAML enforcement; Could not resolve to a Repository with the name 'o/r'.",
+		"rest 403 con saml":        "gh: Resource protected by organization SAML enforcement. (HTTP 403)",
+		"403 con sso aislado":      "gh: forbidden, SSO required (HTTP 403)",
+	}
+	for name, stderr := range cases {
+		res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte(stderr)}, "o", "r")
+		if res.Err == nil || res.Err.Code != ghx.CodeError || res.Err.Message != fmt.Sprintf(ssoMsg, "o/r") {
+			t.Errorf("%s: %+v", name, res.Err)
+		}
+	}
+}
+
+func TestSAMLFalsePositivesAreNotSSO(t *testing.T) {
+	for _, stderr := range []string{
+		"HTTP 403: Forbidden (https://api.github.com/repos/o/sso-service)",
+		"HTTP 403: Forbidden my-sso",
+		"HTTP 403: Forbidden saml-tools",
+		"HTTP 403: Forbidden (https://api.github.com/repos/o/sso-app)",
+		"HTTP 403: Forbidden repos/o/sso-app",
+		"HTTP 403: Forbidden repos/o/sso",
+		"HTTP 403: assorted failures",
+		"GraphQL: something with sso-service",
+	} {
+		res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte(stderr)}, "o", "r")
+		if res.Err == nil || res.Err.Message != "gh failed (exit 1)" {
+			t.Errorf("%q: falso positivo: %+v", stderr, res.Err)
+		}
+	}
+}
+
+func TestSAMLRateLimitWinsWithoutHTTP403(t *testing.T) {
+	res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte("GraphQL: API rate limit exceeded; SAML enforcement")}, "o", "r")
+	if res.Status != ghx.StatusRateLimited {
+		t.Errorf("%+v", res.Err)
+	}
+}
+
+func TestSAMLWordsAreNotSubstrings(t *testing.T) {
+	// "sso" dentro de otra palabra (p. ej. "assorted") no es SSO.
+	res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte("HTTP 403: assorted failures")}, "o", "r")
+	if res.Err.Message != "gh failed (exit 1)" {
+		t.Errorf("403 genérico cambió: %q", res.Err.Message)
+	}
+}
