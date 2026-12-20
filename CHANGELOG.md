@@ -51,6 +51,7 @@ Planned as 0.2.0. The JSON schema goes from `1.0` to `1.1` (first MINOR since th
   covers the GraphQL errors of `gh pr list`, which carry no `HTTP 403`), or from an `HTTP 403` together with `saml`
   or `sso` as an isolated word (not part of `sso-service`, `repos/o/sso-app`, `assorted`...). The stderr is never
   copied; rate limits are still classified first, SAML wins over "not found", and a generic 403 is unchanged.
+  The `gh auth` scopes check, which has no repository, uses a neutral text without "this repository" or `git remote -v`.
 
 ## [0.1.0] - 2026-12-07
 

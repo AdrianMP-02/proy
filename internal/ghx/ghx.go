@@ -288,10 +288,15 @@ func classifyFailure(res runner.Result, owner, repo string) Result {
 	switch {
 	case strings.Contains(msg, "rate limit"):
 		return fail(StatusRateLimited, CodeRateLimited, "GitHub API rate limit exceeded")
+	case isSAML(msg) && owner == "" && repo == "":
+		return fail(StatusError, CodeError, `GitHub denied access: the organisation requires SSO authorisation for this token (check "gh auth status")`)
 	case isSAML(msg):
 		return fail(StatusError, CodeError, fmt.Sprintf(
 			`GitHub denied access to %s: the organisation requires SSO authorisation for this token (check "gh auth status")`,
 			slugForMessage(owner, repo)))
+	case (strings.Contains(msg, "could not resolve to a repository") || strings.Contains(msg, "http 404")) && owner == "" && repo == "":
+		// Sin repo (p. ej. la consulta de scopes): texto neutro, sin `git remote -v`.
+		return fail(StatusError, CodeError, `GitHub returned "not found" for this request: this gh login may lack access to it (check "gh auth status")`)
 	case strings.Contains(msg, "could not resolve to a repository"), strings.Contains(msg, "http 404"):
 		return fail(StatusError, CodeError, fmt.Sprintf(
 			`GitHub returned "not found" for %s: it may not exist or may have been renamed (check "git remote -v"), or this gh login may lack access to it (check "gh auth status")`,
