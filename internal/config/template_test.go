@@ -38,6 +38,8 @@ func TestTemplateLoadsAsDefaults(t *testing.T) {
 	got := loadTextWith(t, opts, dir, config.Template)
 	want := loadTextWith(t, opts, dir, "config_version = 1\n")
 	got.Path, want.Path = "", ""
+	got.Origins, want.Origins = nil, nil
+	got.PathSource, want.PathSource = "", ""
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("la plantilla no equivale a los valores por defecto:\n%+v\n%+v", got, want)
 	}

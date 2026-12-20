@@ -84,3 +84,23 @@ func TestReadmesDocumentInit(t *testing.T) {
 		}
 	}
 }
+
+// A2: los dos README documentan `config show`, su esquema, los cuatro orígenes y
+// la limitación de --fail-on, y no prometen listar repos todavía.
+func TestReadmesDocumentConfigShow(t *testing.T) {
+	for _, name := range []string{"README.md", "README.es.md"} {
+		raw, err := os.ReadFile("../../" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := string(raw)
+		for _, want := range []string{
+			"proy config show", "config.schema.json", "`default`", "`file`", "`env`", "`flag`",
+			"`--fail-on`", "`doctor.fail_on`", "PROY_NO_COMPACT", "(env PROY_OFFLINE)", "(flag --root)",
+		} {
+			if !strings.Contains(doc, want) {
+				t.Errorf("%s no menciona %q", name, want)
+			}
+		}
+	}
+}

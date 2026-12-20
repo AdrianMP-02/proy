@@ -175,7 +175,7 @@ func (a *App) newRootCmd() *cobra.Command {
 	doctor.Flags().StringVar(&g.failOn, "fail-on", "", "exit 1 when a finding has at least this severity: none|info|low|medium|high|critical (env PROY_FAIL_ON)")
 	doctor.Flags().BoolVar(&g.showExcluded, "show-excluded", false, "list every finding excluded by [[doctor.exclusions]] (high/critical ones are always listed) (env PROY_SHOW_EXCLUDED)")
 	doctor.Flags().BoolVar(&g.noExclusions, "no-exclusions", false, "ignore every [[doctor.exclusions]] rule in this run, for audits (env PROY_NO_EXCLUSIONS)")
-	root.AddCommand(status, doctor, a.newInitCmd())
+	root.AddCommand(status, doctor, a.newInitCmd(), a.newConfigCmd(g))
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageErr("%v", err) })
 	return root
 }

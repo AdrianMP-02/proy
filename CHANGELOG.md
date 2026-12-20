@@ -13,6 +13,12 @@ Planned as 0.2.0. The JSON schema goes from `1.0` to `1.1` (first MINOR since th
 - `proy init`: prints a commented `config.toml` template (embedded in the binary) to stdout. It writes nothing
   (no file, no process, no network) and takes no arguments nor `--json`, `--config`, `--root`, `--repo`, `--offline`
   or `--trust-repos` (exit code 2). There is no `--write` in 0.2.
+- `proy config show` (and `--json`): the effective value of every setting and its origin (`default`, `file`, `env`,
+  `flag`), plus the `[[doctor.exclusions]]` rules with their state. Read-only: no process, no network, no writes, and
+  credentials never appear. `doctor.fail_on` never shows the origin `flag` (`--fail-on` belongs to a `doctor` run).
+  The resolved repositories are not listed yet.
+- JSON schema `config` (`schema/v1/config.schema.json`, `kind: "config"`): a new document, additive (it does not change
+  `status` or `doctor`; the 1.0 freeze test now walks an explicit `frozen10` list).
 - `proy status` and `proy doctor` add the line `hint: run "proy init" to print a starter config` (stderr) to the
   "no configuration found" warning.
 - `[[doctor.exclusions]]` in the configuration: silence specific `proy doctor` findings by `check`, `repo`,

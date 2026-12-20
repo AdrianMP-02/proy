@@ -58,6 +58,7 @@ proy doctor                  # orphan branches, merged PRs with a live branch, d
 proy status --json | jq .    # JSON with a versioned schema
 proy doctor --fail-on high   # exit code 1 if there is a finding of severity >= high
 proy init > config.toml      # print a commented starter configuration (writes nothing itself)
+proy config show             # effective value of every setting and where it comes from
 ```
 
 Which repositories are scanned: `--root <dir>` (repeatable), `--repo <dir>` (repeatable) or the config file below.
@@ -111,12 +112,13 @@ for both commands:
 }
 ```
 
-`kind` is `status` or `doctor`; `status` has `repos[]` with branch, upstream, ahead/behind, dirty counters, stash,
+`kind` is `status` or `doctor` (`proy config show --json` is a separate document, `kind` `config`, described in
+[Inspecting the configuration](#inspecting-the-configuration-proy-config-show)); `status` has `repos[]` with branch, upstream, ahead/behind, dirty counters, stash,
 last commit, remote and `github` (state and open PRs) instead of `checks_run`, `summary` and `findings`.
 `doctor` also has `excluded[]` (since 1.1): the findings removed by an exclusion rule, each with the rule that
 excluded it (`rule`, `reason`, `until`). `summary` and `findings` only count what is **not** excluded.
-The JSON Schemas are in [`schema/v1/`](schema/v1/) (`status.schema.json`, `doctor.schema.json`), generated from the Go
-types with `make schema`.
+The JSON Schemas are in [`schema/v1/`](schema/v1/) (`status.schema.json`, `doctor.schema.json`, `config.schema.json`),
+generated from the Go types with `make schema`.
 
 **Compatibility:** `schema_version` is `MAJOR.MINOR`. The v1 schema is frozen with release 0.1.0: from then on only
 additive changes (MINOR) are made, and an incompatible change means a new `schema/v2/`. Some fields are open sets
@@ -124,7 +126,9 @@ additive changes (MINOR) are made, and an incompatible change means a new `schem
 
 **Schema 1.1:** `excluded[]` is the first MINOR change (additive). A 1.0 document still validates against the 1.1
 schema, but the schemas are closed (`additionalProperties: false`), so a 1.1 document does **not** validate against a
-local copy of the 1.0 schema: validate with the schema of the version `schema_version` says.
+local copy of the 1.0 schema: validate with the schema of the version `schema_version` says. The new document
+`config` (`config.schema.json`) is also additive: it comes only from the new `config show` subcommand and no existing
+schema changes. Read `kind` before interpreting a document.
 
 ### Exit codes
 
@@ -191,6 +195,40 @@ timeout_seconds = 60            # per external command
 # reason = "TS7 postponed"
 # until  = 2027-01-09
 ```
+
+#### Inspecting the configuration: `proy config show`
+
+`proy config show` prints the **effective** value of every setting and where it comes from, using the same
+precedence as every command (flags > `PROY_*` variables > config file > defaults). It is read-only: it starts no
+process, uses no network and writes nothing, so it also works without `git`. Credentials and any other environment
+variable never appear in its output: only the `PROY_*` variables that proy recognises are looked at.
+
+```
+$ PROY_OFFLINE=1 proy config show --root ~/code
+config file: ~/.config/proy/config.toml (default path)
+config_version          = 1                    (file)
+doctor.fail_on          = "high"               (file)
+offline                 = true                 (env PROY_OFFLINE)
+scan.roots              = ["~/code"]           (flag --root)
+trust_repos             = false                (default)
+...
+```
+
+Origins are `default`, `file`, `env` (with the variable name) and `flag` (with the flag name). A key that is present in
+the file has origin `file` even when it equals the default. Values are shown after normalisation (paths under your
+home directory as `~/…`). The first line says which file was loaded (`default path`, `flag --config`,
+`env PROY_CONFIG`) or `none`. Active and expired `[[doctor.exclusions]]` rules are listed after the settings.
+`config show` accepts the global flags only: **`--fail-on` passed to `doctor` overrides `doctor.fail_on` for that run**
+and `config show` cannot know it, so `doctor.fail_on` never shows the origin `flag`. `PROY_SHOW_EXCLUDED`,
+`PROY_NO_EXCLUSIONS` and `PROY_NO_COMPACT` are presentation options of `doctor`, not settings, and are not listed. An
+invalid configuration gives the same error and exit code 2 as `status` and `doctor`, with no partial output.
+
+With `--json` the document has `kind` `config` and its own schema, `schema/v1/config.schema.json`:
+`config_file` (`path`, `source`: `default_path`, `flag`, `env` or `none`), `settings[]` (`key`, `value`, `origin`,
+`origin_detail`) and `exclusions[]`. `value` is a boolean, an integer, a string or an array of strings; `origin` is an
+open set (documented values: `default`, `file`, `env`, `flag`) and `origin_detail` is the file path, the variable or
+the flag (`null` for `default`). It has no `offline` field of the status/doctor envelope: the effective `offline` is one
+more setting. The resolved repositories are not listed yet.
 
 #### Excluding findings
 

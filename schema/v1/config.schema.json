@@ -1,0 +1,205 @@
+{
+  "$defs": {
+    "ConfigExclusion": {
+      "additionalProperties": false,
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "expired": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "repo": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "subject": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "until": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "rule",
+        "check",
+        "repo",
+        "subject",
+        "until",
+        "reason",
+        "expired"
+      ],
+      "type": "object"
+    },
+    "ConfigFile": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "enum": [
+            "default_path",
+            "flag",
+            "env",
+            "none"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "source"
+      ],
+      "type": "object"
+    },
+    "ConfigSetting": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "origin": {
+          "description": "Where the effective value comes from. Open set: consumers must tolerate unknown values. Documented values: default, file, env, flag.",
+          "type": "string"
+        },
+        "origin_detail": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "description": "Effective value after normalisation (paths under $HOME as ~/...): boolean, integer, string or array of string.",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "value",
+        "origin",
+        "origin_detail"
+      ],
+      "type": "object"
+    },
+    "Tool": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "enum": [
+            "proy"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/AdrianMP-02/proy/schema/v1/config.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "config_file": {
+      "$ref": "#/$defs/ConfigFile"
+    },
+    "exclusions": {
+      "items": {
+        "$ref": "#/$defs/ConfigExclusion"
+      },
+      "type": "array"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "kind": {
+      "const": "config",
+      "type": "string"
+    },
+    "schema_version": {
+      "pattern": "^[0-9]+\\.[0-9]+$",
+      "type": "string"
+    },
+    "settings": {
+      "items": {
+        "$ref": "#/$defs/ConfigSetting"
+      },
+      "type": "array"
+    },
+    "tool": {
+      "$ref": "#/$defs/Tool"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "generated_at",
+    "tool",
+    "config_file",
+    "settings",
+    "exclusions"
+  ],
+  "title": "proy config show (schema v1)",
+  "type": "object"
+}
