@@ -120,6 +120,32 @@ func RepoGlobAnchored(g string) bool {
 	return false
 }
 
+// RepoAbsolutePrefix indica si el `repo` escrito por el usuario empieza por `/`
+// o `~/`. Un relativo se ancla al cwd al canonicalizar y la misma regla
+// significaría cosas distintas según desde dónde se ejecute `proy` (A6).
+func RepoAbsolutePrefix(g string) bool {
+	return strings.HasPrefix(g, "/") || strings.HasPrefix(g, "~/")
+}
+
+// RepoLiteralDepth devuelve cuántos componentes literales tiene el prefijo de un
+// glob canónico absoluto, es decir, los anteriores al primero con algún
+// metacarácter de globMeta (incluida `\`). Un glob que no empieza por `/`
+// devuelve 0. Debe medirse sobre el glob canónico (symlinks resueltos), no sobre
+// el texto escrito: `~/enlace/**` con `enlace` -> `/` es `/**` (A6, P4 del CISO).
+func RepoLiteralDepth(canonical string) int {
+	if !strings.HasPrefix(canonical, "/") {
+		return 0
+	}
+	n := 0
+	for _, c := range strings.Split(canonical[1:], "/") {
+		if c == "" || strings.ContainsAny(c, globMeta) {
+			break
+		}
+		n++
+	}
+	return n
+}
+
 // RepoRawClean indica si el glob de `repo`, tal como lo escribió el usuario, no
 // tiene componentes `.`, `..` ni vacíos (salvo la `/` inicial y un `~` inicial).
 // Esos componentes se colapsan al canonicalizar (filepath.Join/Clean) y pueden

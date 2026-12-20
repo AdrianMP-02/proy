@@ -2,6 +2,8 @@ package config_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -107,17 +109,17 @@ func TestExclusionsInvalid(t *testing.T) {
 		{"until integer", "check = \"deps.outdated\"\nreason = \"r\"\nuntil = 20270109", "doctor.exclusions[1].until"},
 		// HighSeverityChecks.
 		{"vuln without repo", "check = \"deps.vulnerable\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
-		{"vuln without subject", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].subject"},
-		{"vuln without until", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm\"\nreason = \"r\"", "doctor.exclusions[1].until"},
-		{"vuln until 367 days", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm\"\nreason = \"r\"\nuntil = 2027-12-11", "doctor.exclusions[1].until"},
-		{"vuln wildcard pkg+advisory", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"*@* * *\"\nreason = \"r\"\nuntil = 2027-02-01", "exclusion #1: subject must contain a literal advisory id"},
-		{"vuln wildcard pkg", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"lo*@* GHSA-x *\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
-		{"vuln one token", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"**@**\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
-		{"vuln wildcard advisory", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"lodash@* GHSA-35jh-r3h4-* **\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
+		{"vuln without subject", "check = \"deps.vulnerable\"\nrepo = \"/srv/a\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].subject"},
+		{"vuln without until", "check = \"deps.vulnerable\"\nrepo = \"/srv/a\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm\"\nreason = \"r\"", "doctor.exclusions[1].until"},
+		{"vuln until 367 days", "check = \"deps.vulnerable\"\nrepo = \"/srv/a\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm\"\nreason = \"r\"\nuntil = 2027-12-11", "doctor.exclusions[1].until"},
+		{"vuln wildcard pkg+advisory", "check = \"deps.vulnerable\"\nrepo = \"/srv/a\"\nsubject = \"*@* * *\"\nreason = \"r\"\nuntil = 2027-02-01", "exclusion #1: subject must contain a literal advisory id"},
+		{"vuln wildcard pkg", "check = \"deps.vulnerable\"\nrepo = \"/srv/a\"\nsubject = \"lo*@* GHSA-x *\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
+		{"vuln one token", "check = \"deps.vulnerable\"\nrepo = \"/srv/a\"\nsubject = \"**@**\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
+		{"vuln wildcard advisory", "check = \"deps.vulnerable\"\nrepo = \"/srv/a\"\nsubject = \"lodash@* GHSA-35jh-r3h4-* **\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
 		// A1: llaves/corchetes a caballo entre tokens.
-		{"vuln brace bypass", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"lodash@{*, GHSA-35jh-r3h4-6jhm ,x}*\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
-		{"vuln class bypass", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"lodash@[^ GHSA-35jh-r3h4-6jhm ]*\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
-		{"vuln trailing brace bypass", "check = \"deps.vulnerable\"\nrepo = \"/a\"\nsubject = \"lodash@*{ GHSA-35jh-r3h4-6jhm,}\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
+		{"vuln brace bypass", "check = \"deps.vulnerable\"\nrepo = \"/srv/a\"\nsubject = \"lodash@{*, GHSA-35jh-r3h4-6jhm ,x}*\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
+		{"vuln class bypass", "check = \"deps.vulnerable\"\nrepo = \"/srv/a\"\nsubject = \"lodash@[^ GHSA-35jh-r3h4-6jhm ]*\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
+		{"vuln trailing brace bypass", "check = \"deps.vulnerable\"\nrepo = \"/srv/a\"\nsubject = \"lodash@*{ GHSA-35jh-r3h4-6jhm,}\"\nreason = \"r\"\nuntil = 2027-02-01", "literal advisory id"},
 		// M1: repo demasiado amplio.
 		{"vuln repo star", "check = \"deps.vulnerable\"\nrepo = \"*\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
 		{"vuln repo doublestar", "check = \"deps.vulnerable\"\nrepo = \"**\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"r\"\nuntil = 2027-02-01", "doctor.exclusions[1].repo"},
@@ -228,7 +230,7 @@ func TestExclusionsHardenedStillValid(t *testing.T) {
 		`@scope/name@1.0.0 GHSA-35jh-r3h4-6jhm [package-lock.json]`,
 		`lodash@4.17.20 GHSA-35jh-r3h4-6jhm \\[frontend/package-lock.json\\]`,
 	} {
-		_, err := loadExcl(t, rule+"check = \"deps.vulnerable\"\nrepo = \"/a/**\"\nsubject = '"+subj+"'\nreason = \"r\"\nuntil = 2027-02-01\n")
+		_, err := loadExcl(t, rule+"check = \"deps.vulnerable\"\nrepo = \"/srv/a/**\"\nsubject = '"+subj+"'\nreason = \"r\"\nuntil = 2027-02-01\n")
 		if err != nil {
 			t.Errorf("%s: %v", subj, err)
 		}
@@ -243,7 +245,7 @@ func TestExclusionsGlobLengthCountsRunes(t *testing.T) {
 }
 
 func TestExclusionsAnchoredRepoStillValid(t *testing.T) {
-	for _, repo := range []string{"/home/u/**", "/home/u/proy", "~/Proyectos/api", "api/**"} {
+	for _, repo := range []string{"/home/u/**", "/home/u/proy", "/home/u", "~/Proyectos/api", "/srv/repos/*"} {
 		_, err := loadExcl(t, rule+"check = \"deps.vulnerable\"\nrepo = '"+repo+"'\nsubject = 'lodash@* GHSA-35jh-r3h4-6jhm **'\nreason = \"r\"\nuntil = 2027-02-01\n")
 		if err != nil {
 			t.Errorf("%s: %v", repo, err)
@@ -258,5 +260,64 @@ func TestExclusionsTrailingSlashCanonicalIsStable(t *testing.T) {
 	}
 	if got := cfg.Doctor.Exclusions[0].Repo; got != "/no/existe/b" {
 		t.Errorf("repo = %q", got)
+	}
+}
+
+const vulnRule = rule + "check = \"deps.vulnerable\"\nsubject = 'lodash@* GHSA-35jh-r3h4-6jhm **'\nreason = \"r\"\nuntil = 2027-02-01\n"
+
+// A6: el repo de una regla de HighSeverityChecks exige prefijo absoluto de al menos dos directorios literales.
+func TestExclusionsHighSeverityRepoAnchoring(t *testing.T) {
+	const msg = "must start with an absolute prefix of at least two directories"
+	for _, repo := range []string{"/home/*/x", "/home/**", "/*/u/proy", "/**/proy", "/a", "/a/*", "proy/**", "./api", "api/**", "~/*", `/home/u\*/x`} {
+		_, err := loadExcl(t, vulnRule+"repo = '"+repo+"'\n")
+		if !errors.Is(err, config.ErrInvalid) {
+			t.Errorf("%s: esperaba ErrInvalid (código 2), obtuve %v", repo, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), "doctor.exclusions[1].repo") {
+			t.Errorf("%s: %v", repo, err)
+		}
+		_ = msg
+	}
+	_, err := loadExcl(t, vulnRule+"repo = '/home/*/x'\n")
+	if err == nil || !strings.Contains(err.Error(), msg) {
+		t.Errorf("mensaje: %v", err)
+	}
+	for _, repo := range []string{"/home/u", "/home/u/**", "~/Proyectos/api", "/srv/repos/*"} {
+		if _, err := loadExcl(t, vulnRule+"repo = '"+repo+"'\n"); err != nil {
+			t.Errorf("%s: %v", repo, err)
+		}
+	}
+}
+
+// P4 del CISO: la profundidad se mide sobre el glob canónico. Un symlink cambia
+// lo que significa el glob escrito, así que la regla se rechaza (código 2).
+func TestExclusionsHighSeverityRepoThroughSymlinkIsRejected(t *testing.T) {
+	for _, tc := range []struct{ target, want string }{
+		{"/", "too broad"},                   // ~/enlace/** es /**
+		{"/usr", "at least two directories"}, // ~/enlace/** es /usr/** (profundidad 1)
+	} {
+		opts, dir := setup(t, "")
+		if err := os.Symlink(tc.target, filepath.Join(dir, "home", "enlace")); err != nil {
+			t.Skip("symlinks no disponibles:", err)
+		}
+		body := "config_version = 1\n" + vulnRule + "repo = '~/enlace/**'\n"
+		if err := os.WriteFile(filepath.Join(dir, "cfg", "proy", "config.toml"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		opts.Now = fixedNow
+		_, err := config.Load(opts)
+		if !errors.Is(err, config.ErrInvalid) || !strings.Contains(err.Error(), "doctor.exclusions[1].repo") || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: esperaba ErrInvalid con %q, obtuve %v", tc.target, tc.want, err)
+		}
+	}
+}
+
+// El anclaje solo afecta a HighSeverityChecks: el resto de checks conserva repo relativo y poco profundo.
+func TestExclusionsLowSeverityRepoNotDepthChecked(t *testing.T) {
+	for _, repo := range []string{"/a", "api/**", "/home/*/x"} {
+		if _, err := loadExcl(t, rule+"check = \"deps.outdated\"\nrepo = '"+repo+"'\nreason = \"r\"\n"); err != nil {
+			t.Errorf("%s: %v", repo, err)
+		}
 	}
 }

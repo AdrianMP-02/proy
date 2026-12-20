@@ -135,6 +135,9 @@ func (c *Config) normalizeExclusions(now time.Time, repoGlob func(string) (strin
 			if !exclrule.RepoGlobAnchored(*r.Repo) || !exclrule.RepoGlobAnchored(e.Repo) {
 				return fail("repo", "too broad for %s: it matches every path; give at least one literal path component", r.Check)
 			}
+			if !exclrule.RepoAbsolutePrefix(*r.Repo) || exclrule.RepoLiteralDepth(e.Repo) < 2 {
+				return fail("repo", "must start with an absolute prefix of at least two directories (\"/\" or \"~/\", then two literal components such as /home/u) for %s", r.Check)
+			}
 			if e.Subject == "" {
 				return fail("subject", "required for %s", r.Check)
 			}
