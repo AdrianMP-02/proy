@@ -16,6 +16,8 @@ Planned as 0.2.0. The JSON schema goes from `1.0` to `1.1` (first MINOR since th
   `deps.vulnerable` rules require `repo`, `until` (at most 366 days) and a `subject` with the package and the advisory
   id spelled out; `gh.auth.broad_scopes` rules require `until`. A runtime control keeps any `high`/`critical` finding
   that a non-strict rule matches. See ADR-0005 and the README.
+- A structural test (`doctor.MaxSeverity`) ties each check to its highest severity, to `KnownChecks` and to the
+  checks that require strict exclusion rules.
 - `proy doctor --show-excluded` (env `PROY_SHOW_EXCLUDED`) and `--no-exclusions` (env `PROY_NO_EXCLUSIONS`).
 - JSON schema `1.1`: `doctor` gains `excluded[]` (not in the root `required`, so a 1.0 document still validates). A
   test freezes the 1.0 schema and checks that every change stays additive.
@@ -27,9 +29,16 @@ Planned as 0.2.0. The JSON schema goes from `1.0` to `1.1` (first MINOR since th
   component and does not accept braces or brackets (`{/**,/b,/**}` used to pass and matched every repository).
 - `deps.vulnerable` exclusion `repo` also rejects `.`, `..` and empty components, and must keep a literal component after
   canonicalization (`/x/../**`, `x/../../**` and similar used to collapse to `/**` and matched every repository).
+- `deps.vulnerable` exclusion `repo` must start with `/` or `~/` and its literal prefix, measured on the canonical glob
+  (symlinks resolved), must have at least two directories: `/home/u`, `/home/u/**` and `~/Proyectos/api` are accepted;
+  `/home/**`, `/home/*/x`, `/**/proy`, `proy/**`, `./api` and `~/link/**` with `link` pointing to `/` are rejected
+  (exit code 2). It is not required to lie under `[scan] roots`. This may invalidate a configuration that loaded before;
+  exclusions only exist since v0.1.0, so no one is affected.
 
 ### Fixed
 
+- `deps.outdated` no longer reports a false `info` finding with `update_type: "unknown"` for npm dependencies whose
+  version is `git` or `linked`: a version that cannot be parsed is skipped with a note and never produces a finding.
 - A glob path with a trailing slash (`/a/b/`) no longer canonicalizes to `/a/b/b` when the last component does not exist.
 
 ### Changed
