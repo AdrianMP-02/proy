@@ -160,7 +160,7 @@ func (c *Client) fetch(ctx context.Context, rm *report.Remote, state string) Res
 		c.cache[key] = e
 	}
 	c.mu.Unlock()
-	e.once.Do(func() { e.res = c.query(ctx, req, target, state) })
+	e.once.Do(func() { e.res = c.query(ctx, req, target, state, rm.Owner, rm.Repo) })
 	return clone(e.res)
 }
 
@@ -199,7 +199,7 @@ func fail(status, code, msg string) Result {
 	return Result{Status: status, PRs: []report.PR{}, Err: &report.RepoError{Code: code, Message: msg}}
 }
 
-func (c *Client) query(ctx context.Context, req runner.Request, target, state string) Result {
+func (c *Client) query(ctx context.Context, req runner.Request, target, state, owner, repo string) Result {
 	res, err := c.rn.Run(ctx, req)
 	switch {
 	case errors.Is(err, runner.ErrToolMissing):
@@ -212,7 +212,7 @@ func (c *Client) query(ctx context.Context, req runner.Request, target, state st
 		return fail(StatusError, CodeError, "gh could not be run")
 	}
 	if res.ExitCode != 0 {
-		return classifyFailure(res)
+		return classifyFailure(res, owner, repo)
 	}
 	limit := PRLimit
 	if state == stateMerged {
@@ -243,15 +243,36 @@ func (c *Client) query(ctx context.Context, req runner.Request, target, state st
 	return Result{Status: StatusOK, PRs: prs}
 }
 
+// Patrones de ADR-0006 §4 para interpolar owner/repo en un mensaje. Son más
+// laxos que ownerRe/repoRe a propósito: solo deciden si el texto es seguro de
+// mostrar, no si es un slug que `gh` acepte.
+var (
+	msgOwnerRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}$`)
+	msgRepoRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+)
+
+// slugForMessage devuelve "owner/repo" si ambos pasan el patrón; si no,
+// "this repository". Nunca viene del stderr de gh sino del remoto ya parseado
+// (sin userinfo ni host).
+func slugForMessage(owner, repo string) string {
+	if !msgOwnerRe.MatchString(owner) || !msgRepoRe.MatchString(repo) || repo == "." || repo == ".." {
+		return "this repository"
+	}
+	return owner + "/" + repo
+}
+
 // classifyFailure interpreta un `gh` que salió con error. Los mensajes del
-// informe son FIJOS: el stderr de gh no se copia (puede traer URLs o rutas).
-func classifyFailure(res runner.Result) Result {
+// informe son FIJOS: el stderr de gh no se copia (puede traer URLs o rutas);
+// owner/repo solo se interpolan si pasan slugForMessage.
+func classifyFailure(res runner.Result, owner, repo string) Result {
 	msg := strings.ToLower(res.SafeStderr())
 	switch {
 	case strings.Contains(msg, "rate limit"):
 		return fail(StatusRateLimited, CodeRateLimited, "GitHub API rate limit exceeded")
 	case strings.Contains(msg, "could not resolve to a repository"), strings.Contains(msg, "http 404"):
-		return fail(StatusError, CodeError, "repository not found or not accessible with this gh login")
+		return fail(StatusError, CodeError, fmt.Sprintf(
+			`GitHub returned "not found" for %s: it may not exist or may have been renamed (check "git remote -v"), or this gh login may lack access to it (check "gh auth status")`,
+			slugForMessage(owner, repo)))
 	case res.ExitCode == 4, strings.Contains(msg, "gh auth login"),
 		strings.Contains(msg, "http 401"), strings.Contains(msg, "bad credentials"):
 		return fail(StatusGHUnauthenticated, CodeUnauthenticated, "gh is not authenticated (run 'gh auth login'); PRs are not shown")

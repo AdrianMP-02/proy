@@ -410,3 +410,80 @@ func TestRealRunnerRejectsNothingWeSend(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+const notFoundMsg = `GitHub returned "not found" for %s: it may not exist or may have been renamed (check "git remote -v"), or this gh login may lack access to it (check "gh auth status")`
+
+func TestNotFoundMessageIsActionable(t *testing.T) {
+	stderrs := map[string]string{
+		"http 404":     "HTTP 404: Not Found (https://api.github.com/repos/x/y)",
+		"graphql 404":  "GraphQL: Could not resolve to a Repository with the name 'x/y'. (repository)",
+		"con ghp":      "HTTP 404: Not Found ghp" + "_" + strings.Repeat("abcdefghi", 4),
+		"minusculas":   "http 404",
+		"sin contexto": "Could not resolve to a Repository",
+	}
+	for name, stderr := range stderrs {
+		res := ghx.New(newFake(runner.Result{ExitCode: 1, Stderr: []byte(stderr)}, nil), "github.com", nil).
+			PullRequests(context.Background(), rm("o", "r"))
+		if res.Status != ghx.StatusError || res.Err == nil || res.Err.Code != ghx.CodeError {
+			t.Errorf("%s: estado o código cambiados: %+v err=%+v", name, res, res.Err)
+			continue
+		}
+		if want := fmt.Sprintf(notFoundMsg, "o/r"); res.Err.Message != want {
+			t.Errorf("%s: mensaje\n got: %q\nwant: %q", name, res.Err.Message, want)
+		}
+	}
+}
+
+func TestClassifySlugValidation(t *testing.T) {
+	cases := []struct {
+		owner, repo, want string
+	}{
+		{"o", "r", "o/r"},
+		{"My-Org", "my.repo_1-x", "My-Org/my.repo_1-x"},
+		{"o/x", "r", "this repository"},
+		{"o", "r/x", "this repository"},
+		{"u:SECRET@o", "r", "this repository"},
+		{"o", "r\x1b[31m", "this repository"},
+		{"o", "r\n", "this repository"},
+		{"", "r", "this repository"},
+		{"o", "", "this repository"},
+		{"o", ".", "this repository"},
+		{"o", "..", "this repository"},
+		{strings.Repeat("a", 40), "r", "this repository"},
+		{"o", strings.Repeat("r", 101), "this repository"},
+	}
+	for _, c := range cases {
+		res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte("HTTP 404")}, c.owner, c.repo)
+		if want := fmt.Sprintf(notFoundMsg, c.want); res.Err == nil || res.Err.Message != want {
+			t.Errorf("%q/%q: got %+v want %q", c.owner, c.repo, res.Err, want)
+		}
+	}
+}
+
+func TestFailureBranchOrderKeepsCauses(t *testing.T) {
+	cases := []struct {
+		name, stderr string
+		exit         int
+		status, code string
+	}{
+		{"rate limit con 403 y 404", "HTTP 403: API rate limit exceeded; HTTP 404", 1, ghx.StatusRateLimited, ghx.CodeRateLimited},
+		{"401", "HTTP 401: Bad credentials", 1, ghx.StatusGHUnauthenticated, ghx.CodeUnauthenticated},
+		{"red", "dial tcp: lookup api.github.com: no such host", 1, ghx.StatusOffline, ghx.CodeNetwork},
+	}
+	for _, c := range cases {
+		res := ghx.ClassifyFailure(runner.Result{ExitCode: c.exit, Stderr: []byte(c.stderr)}, "o", "r")
+		if res.Status != c.status || res.Err == nil || res.Err.Code != c.code {
+			t.Errorf("%s: %+v err=%+v", c.name, res, res.Err)
+		}
+		if res.Err != nil && strings.Contains(res.Err.Message, "not found") {
+			t.Errorf("%s: cae en not found: %q", c.name, res.Err.Message)
+		}
+	}
+}
+
+func TestGeneric403KeepsGhFailed(t *testing.T) {
+	res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte("HTTP 403: Forbidden (https://api.github.com/x)")}, "o", "r")
+	if res.Status != ghx.StatusError || res.Err == nil || res.Err.Code != ghx.CodeError || res.Err.Message != "gh failed (exit 1)" {
+		t.Errorf("403 genérico cambió: %+v err=%+v", res, res.Err)
+	}
+}

@@ -137,3 +137,71 @@ func TestUnsafeGHBinaryWarns(t *testing.T) {
 		t.Errorf("stderr: %q", h.stderr)
 	}
 }
+
+// A4 / ADR-0006 §4: ante un 404 el mensaje nombra owner/repo del remoto ya
+// parseado; el userinfo del remoto y el stderr de gh (con un token) no salen
+// en NINGUNA salida, ni en tabla ni en --json, ni por stdout ni por stderr.
+func TestGHNotFoundMessageLeaksNothing(t *testing.T) {
+	realGit := runner.Resolve(runner.ResolveOptions{Tools: []runner.Tool{runner.Git}}).Paths[runner.Git]
+	if realGit == "" {
+		gittest.Inconclusive(t, "git no disponible")
+	}
+	token := "ghp" + "_" + strings.Repeat("TOKEN", 7) + "123456"
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	fakeGH := filepath.Join(bin, "gh")
+	script := "#!/bin/sh\necho 'HTTP 404: Not Found (https://u:SECRET@api.github.com/repos/o/r) " + token + "' >&2\nexit 1\n"
+	if err := os.WriteFile(fakeGH, []byte(script), 0o755); err != nil { //nolint:gosec // script de test
+		t.Fatal(err)
+	}
+	root := filepath.Join(tmp, "repos")
+	repo := filepath.Join(root, "r")
+	if err := os.MkdirAll(repo, 0o755); err != nil { //nolint:gosec // test
+		t.Fatal(err)
+	}
+	gittest.Git(t, repo, "init", "-q", "-b", "main")
+	gittest.Git(t, repo, "commit", "-q", "--allow-empty", "-m", "init")
+	gittest.Git(t, repo, "remote", "add", "origin", "https://u:SECRET@github.com/o/r")
+
+	for _, args := range [][]string{
+		{"status", "--root", root}, {"status", "--json", "--root", root},
+		{"doctor", "--root", root}, {"doctor", "--json", "--root", root},
+	} {
+		var stdout, stderr bytes.Buffer
+		app := &cli.App{
+			Stdout: &stdout, Stderr: &stderr,
+			Now:  func() time.Time { return time.Date(2026, 12, 6, 10, 15, 0, 0, time.UTC) },
+			Home: func() (string, error) { return tmp, nil },
+			Resolve: func(runner.ResolveOptions) runner.Resolved {
+				return runner.Resolved{Paths: map[runner.Tool]string{runner.Git: realGit, runner.GH: fakeGH}, Problems: map[runner.Tool]error{}}
+			},
+			NewRunner: func(res runner.Resolved, timeout time.Duration, forbidden []string) runner.Runner {
+				return runner.New(runner.Options{
+					Binaries: res.Paths, Timeout: timeout, ForbiddenRoots: forbidden,
+					Environ: func() []string { return []string{"PATH=/usr/bin:/bin", "HOME=" + tmp} },
+				})
+			},
+		}
+		code := app.Execute(args)
+		all := stdout.String() + "\n" + stderr.String()
+		if args[0] == "status" {
+			if code != cli.ExitPartial {
+				t.Errorf("%v: exit %d, want %d\n%s", args, code, cli.ExitPartial, all)
+			}
+			if !strings.Contains(all, `GitHub returned \"not found\" for o/r`) && !strings.Contains(all, `GitHub returned "not found" for o/r`) {
+				t.Errorf("%v: falta el mensaje nuevo:\n%s", args, all)
+			}
+		}
+		for _, bad := range []string{"SECRET", "u:", token, "TOKENTOKEN"} {
+			if strings.Contains(all, bad) {
+				t.Errorf("%v: la salida contiene %q:\n%s", args, bad, all)
+			}
+		}
+	}
+}

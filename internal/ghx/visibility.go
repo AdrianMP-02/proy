@@ -59,7 +59,7 @@ func (c *Client) RepoVisibility(ctx context.Context, rm *report.Remote) Visibili
 		c.vis[key] = e
 	}
 	c.mu.Unlock()
-	e.once.Do(func() { e.res = c.queryVisibility(ctx, req) })
+	e.once.Do(func() { e.res = c.queryVisibility(ctx, req, rm.Owner, rm.Repo) })
 	r := e.res
 	if r.Err != nil {
 		er := *r.Err
@@ -68,7 +68,7 @@ func (c *Client) RepoVisibility(ctx context.Context, rm *report.Remote) Visibili
 	return r
 }
 
-func (c *Client) queryVisibility(ctx context.Context, req runner.Request) Visibility {
+func (c *Client) queryVisibility(ctx context.Context, req runner.Request, owner, repo string) Visibility {
 	res, err := c.rn.Run(ctx, req)
 	switch {
 	case errors.Is(err, runner.ErrToolMissing):
@@ -81,7 +81,7 @@ func (c *Client) queryVisibility(ctx context.Context, req runner.Request) Visibi
 		return failVis(fail(StatusError, CodeError, "gh could not be run"))
 	}
 	if res.ExitCode != 0 {
-		return failVis(classifyFailure(res))
+		return failVis(classifyFailure(res, owner, repo))
 	}
 	var raw struct {
 		Visibility string `json:"visibility"`

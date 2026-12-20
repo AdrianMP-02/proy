@@ -66,7 +66,7 @@ func (c *Client) queryScopes(ctx context.Context) ScopesResult {
 		return failScopes(fail(StatusError, CodeError, "gh could not be run"))
 	}
 	if res.ExitCode != 0 {
-		return failScopes(classifyFailure(res))
+		return failScopes(classifyFailure(res, "", ""))
 	}
 	scopes, ok := ParseScopes(res.Stdout)
 	return ScopesResult{Status: StatusOK, HasHeader: ok, Scopes: scopes}

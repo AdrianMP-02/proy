@@ -40,6 +40,11 @@ Planned as 0.2.0. The JSON schema goes from `1.0` to `1.1` (first MINOR since th
   breaking change for those who use exclusions.
 - In CI do not load `--config` from an untrusted repository (the repository would choose which of its own
   vulnerabilities are hidden); use `--no-exclusions` on third-party pull requests.
+- The `gh_error` message for a GitHub "not found" (HTTP 404 / "Could not resolve to a Repository") now names both
+  possible causes (the repository does not exist or was renamed, or the `gh` login lacks access) and the next steps
+  (`git remote -v`, `gh auth status`), with `owner/repo` taken from the parsed remote (never credentials or host).
+  GitHub returns the same 404 for both causes, so no new error code is added: `errors[].code` stays `gh_error`,
+  `github.status` stays `error` and the exit code stays 3. Only the human text changes.
 
 ## [0.1.0] - 2026-12-07
 
