@@ -521,6 +521,49 @@ func TestSAMLRateLimitStillWins(t *testing.T) {
 	}
 }
 
+func TestSAMLWithoutHTTP403GivesSSOMessage(t *testing.T) {
+	// `gh pr list` usa GraphQL: el error no trae "HTTP 403".
+	cases := map[string]string{
+		"graphql saml":             "GraphQL: Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization. (repository)",
+		"single sign-on":           "GraphQL: Authorize this token with single sign-on first",
+		"saml sso":                 "error: saml sso required",
+		"saml y could not resolve": "GraphQL: SAML enforcement; Could not resolve to a Repository with the name 'o/r'.",
+		"rest 403 con saml":        "gh: Resource protected by organization SAML enforcement. (HTTP 403)",
+		"403 con sso aislado":      "gh: forbidden, SSO required (HTTP 403)",
+	}
+	for name, stderr := range cases {
+		res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte(stderr)}, "o", "r")
+		if res.Err == nil || res.Err.Code != ghx.CodeError || res.Err.Message != fmt.Sprintf(ssoMsg, "o/r") {
+			t.Errorf("%s: %+v", name, res.Err)
+		}
+	}
+}
+
+func TestSAMLFalsePositivesAreNotSSO(t *testing.T) {
+	for _, stderr := range []string{
+		"HTTP 403: Forbidden (https://api.github.com/repos/o/sso-service)",
+		"HTTP 403: Forbidden my-sso",
+		"HTTP 403: Forbidden saml-tools",
+		"HTTP 403: Forbidden (https://api.github.com/repos/o/sso-app)",
+		"HTTP 403: Forbidden repos/o/sso-app",
+		"HTTP 403: Forbidden repos/o/sso",
+		"HTTP 403: assorted failures",
+		"GraphQL: something with sso-service",
+	} {
+		res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte(stderr)}, "o", "r")
+		if res.Err == nil || res.Err.Message != "gh failed (exit 1)" {
+			t.Errorf("%q: falso positivo: %+v", stderr, res.Err)
+		}
+	}
+}
+
+func TestSAMLRateLimitWinsWithoutHTTP403(t *testing.T) {
+	res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte("GraphQL: API rate limit exceeded; SAML enforcement")}, "o", "r")
+	if res.Status != ghx.StatusRateLimited {
+		t.Errorf("%+v", res.Err)
+	}
+}
+
 func TestSAMLWordsAreNotSubstrings(t *testing.T) {
 	// "sso" dentro de otra palabra (p. ej. "assorted") no es SSO.
 	res := ghx.ClassifyFailure(runner.Result{ExitCode: 1, Stderr: []byte("HTTP 403: assorted failures")}, "o", "r")

@@ -243,16 +243,32 @@ func (c *Client) query(ctx context.Context, req runner.Request, target, state, o
 	return Result{Status: StatusOK, PRs: prs}
 }
 
-// Patrones de ADR-0006 §4 para interpolar owner/repo en un mensaje. Son más
-// laxos que ownerRe/repoRe a propósito: solo deciden si el texto es seguro de
-// mostrar, no si es un slug que `gh` acepte.
+// Patrones de ADR-0006 §4 para interpolar owner/repo en un mensaje. Solo
+// msgOwnerRe es más laxo que ownerRe (admite un guion inicial); msgRepoRe
+// coincide con repoRe. Solo deciden si el texto es seguro de mostrar, no si
+// es un slug que `gh` acepte.
 var (
 	msgOwnerRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}$`)
 	msgRepoRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 )
 
-// samlRe detecta SAML/SSO como palabra entera en el stderr (en minúsculas).
-var samlRe = regexp.MustCompile(`\b(saml|sso)\b`)
+// samlWordRe detecta "saml" o "sso" como token aislado: entre espacios, signos
+// de puntuación o los extremos, y nunca pegado a guion o barra (`sso-service`,
+// `my-sso`, `repos/o/sso-app` no cuentan). Go no tiene lookaround, de ahí las
+// clases explícitas a ambos lados.
+var samlWordRe = regexp.MustCompile("(?:^|[\\s.,;:!?()\\[\\]{}\"'`])(?:saml|sso)(?:$|[\\s.,;:!?()\\[\\]{}\"'`])")
+
+// isSAML decide si el stderr (ya en minúsculas) describe un bloqueo por
+// SAML/SSO: una frase inequívoca (también en los errores GraphQL de `gh pr
+// list`, que no traen "HTTP 403") o un 403 con "saml"/"sso" como token.
+func isSAML(msg string) bool {
+	for _, phrase := range []string{"saml enforcement", "single sign-on", "saml sso"} {
+		if strings.Contains(msg, phrase) {
+			return true
+		}
+	}
+	return strings.Contains(msg, "http 403") && samlWordRe.MatchString(msg)
+}
 
 // slugForMessage devuelve "owner/repo" si ambos pasan el patrón; si no,
 // "this repository". Nunca viene del stderr de gh sino del remoto ya parseado
@@ -272,7 +288,7 @@ func classifyFailure(res runner.Result, owner, repo string) Result {
 	switch {
 	case strings.Contains(msg, "rate limit"):
 		return fail(StatusRateLimited, CodeRateLimited, "GitHub API rate limit exceeded")
-	case strings.Contains(msg, "http 403") && samlRe.MatchString(msg):
+	case isSAML(msg):
 		return fail(StatusError, CodeError, fmt.Sprintf(
 			`GitHub denied access to %s: the organisation requires SSO authorisation for this token (check "gh auth status")`,
 			slugForMessage(owner, repo)))

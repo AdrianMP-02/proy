@@ -45,9 +45,12 @@ Planned as 0.2.0. The JSON schema goes from `1.0` to `1.1` (first MINOR since th
   (`git remote -v`, `gh auth status`), with `owner/repo` taken from the parsed remote (never credentials or host).
   GitHub returns the same 404 for both causes, so no new error code is added: `errors[].code` stays `gh_error`,
   `github.status` stays `error` and the exit code stays 3. Only the human text changes.
-- A `gh` HTTP 403 whose stderr mentions SAML or SSO now gives `gh_error` with "GitHub denied access to <owner>/<repo>:
+- A `gh` failure caused by SAML/SSO enforcement now gives `gh_error` with "GitHub denied access to <owner>/<repo>:
   the organisation requires SSO authorisation for this token (check "gh auth status")" instead of the generic
-  `gh failed (exit N)`. The stderr is never copied; rate limits are still classified first and a generic 403 is unchanged.
+  `gh failed (exit N)`. It is recognised from the phrases `SAML enforcement`, `single sign-on` or `SAML SSO` (this
+  covers the GraphQL errors of `gh pr list`, which carry no `HTTP 403`), or from an `HTTP 403` together with `saml`
+  or `sso` as an isolated word (not part of `sso-service`, `repos/o/sso-app`, `assorted`...). The stderr is never
+  copied; rate limits are still classified first, SAML wins over "not found", and a generic 403 is unchanged.
 
 ## [0.1.0] - 2026-12-07
 
