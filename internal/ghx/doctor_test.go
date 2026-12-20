@@ -160,10 +160,14 @@ func TestCleanRef(t *testing.T) {
 // no dice «this repository» ni sugiere `git remote -v`.
 func TestAuthScopesNeutralMessages(t *testing.T) {
 	cases := map[string]struct{ stderr, want string }{
-		"404": {"HTTP 404: Not Found (https://api.github.com/user)",
-			`GitHub returned "not found" for this request: this gh login may lack access to it (check "gh auth status")`},
-		"saml 403": {"HTTP 403: Resource protected by organization SAML enforcement.",
-			`GitHub denied access: the organisation requires SSO authorisation for this token (check "gh auth status")`},
+		"404": {
+			"HTTP 404: Not Found (https://api.github.com/user)",
+			`GitHub returned "not found" for this request: this gh login may lack access to it (check "gh auth status")`,
+		},
+		"saml 403": {
+			"HTTP 403: Resource protected by organization SAML enforcement.",
+			`GitHub denied access: the organisation requires SSO authorisation for this token (check "gh auth status")`,
+		},
 	}
 	for name, tc := range cases {
 		r := ghx.New(newFake(runner.Result{ExitCode: 1, Stderr: []byte(tc.stderr)}, nil), "github.com", nil).AuthScopes(context.Background())
