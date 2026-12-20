@@ -107,8 +107,14 @@ func TestMaxSeverityPerCheck(t *testing.T) {
 
 	// deps.vulnerable: cada nivel de puntuación CVSS, cada etiqueta GHSA y «sin severidad».
 	for _, tc := range []struct{ score, label, want string }{
-		{"9.5", "", "critical"}, {"7.5", "", "high"}, {"5.0", "", "medium"}, {"2.0", "", "low"},
-		{"", "CRITICAL", "critical"}, {"", "HIGH", "high"}, {"", "MODERATE", "medium"}, {"", "LOW", "low"},
+		{"9.5", "", "critical"},
+		{"7.5", "", "high"},
+		{"5.0", "", "medium"},
+		{"2.0", "", "low"},
+		{"", "CRITICAL", "critical"},
+		{"", "HIGH", "high"},
+		{"", "MODERATE", "medium"},
+		{"", "LOW", "low"},
 		{"", "", "medium"},
 	} {
 		dir := depsRepo(t)
