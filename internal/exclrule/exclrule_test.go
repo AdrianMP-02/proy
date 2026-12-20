@@ -172,3 +172,40 @@ func TestRepoRawClean(t *testing.T) {
 		}
 	}
 }
+
+func TestRepoLiteralDepth(t *testing.T) {
+	for g, want := range map[string]int{
+		"/":                   0,
+		"/**":                 0,
+		"/**/proy":            0,
+		"/*/u/proy":           0,
+		"/home":               1,
+		"/home/**":            1,
+		"/home/*/x":           1,
+		"/home/u":             2,
+		"/home/u/**":          2,
+		"/srv/repos/*":        2,
+		"/home/u/Proyectos/a": 4,
+		"/a/b\\*/c":           1, // la barra invertida es metacarácter: corta el prefijo literal
+		"/a/b]/c":             1,
+		"/a/b}/c":             1,
+		"proy/**":             0, // relativo: sin ancla absoluta
+		"./api":               0,
+		"":                    0,
+	} {
+		if got := exclrule.RepoLiteralDepth(g); got != want {
+			t.Errorf("RepoLiteralDepth(%q) = %d, quiero %d", g, got, want)
+		}
+	}
+}
+
+func TestRepoAbsolutePrefix(t *testing.T) {
+	for g, want := range map[string]bool{
+		"/home/u": true, "~/Proyectos/api": true, "~/x": true, "/": true,
+		"proy/**": false, "./api": false, "~": false, "~x/y": false, "": false, "api": false,
+	} {
+		if got := exclrule.RepoAbsolutePrefix(g); got != want {
+			t.Errorf("RepoAbsolutePrefix(%q) = %v, quiero %v", g, got, want)
+		}
+	}
+}

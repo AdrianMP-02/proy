@@ -56,9 +56,14 @@ exec sh -c 'printf "[[doctor.exclusions]]\ncheck = \"deps.vulnerable\"\nsubject 
 ! exec proy doctor --config cfg-bad.toml --json --root $WORK/repos
 stderr 'doctor.exclusions\[1\].repo'
 ! stdout .
-exec sh -c 'printf "[[doctor.exclusions]]\ncheck = \"deps.vulnerable\"\nrepo = \"/x\"\nsubject = \"*@* * *\"\nreason = \"x\"\nuntil = 2099-01-01\n" > cfg-bad2.toml'
+exec sh -c 'printf "[[doctor.exclusions]]\ncheck = \"deps.vulnerable\"\nrepo = \"/srv/x\"\nsubject = \"*@* * *\"\nreason = \"x\"\nuntil = 2099-01-01\n" > cfg-bad2.toml'
 ! exec proy doctor --config cfg-bad2.toml --json --root $WORK/repos
 stderr 'exclusion #1: subject must contain a literal advisory id'
+# A6: repo con prefijo absoluto de menos de dos directorios literales (/srv y no /home: en macOS /home es un enlace y el glob canónico cambia la profundidad).
+exec sh -c 'printf "[[doctor.exclusions]]\ncheck = \"deps.vulnerable\"\nrepo = \"/srv/*/x\"\nsubject = \"lodash@* GHSA-35jh-r3h4-6jhm **\"\nreason = \"x\"\nuntil = 2099-01-01\n" > cfg-bad3.toml'
+! exec proy doctor --config cfg-bad3.toml --json --root $WORK/repos
+stderr 'must start with an absolute prefix of at least two directories'
+! stdout .
 
 # Cero escrituras en el repo analizado.
 exec sh -c 'ls -A repos/pub'

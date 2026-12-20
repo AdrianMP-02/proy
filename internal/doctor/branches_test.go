@@ -98,6 +98,12 @@ type mergeMode struct {
 	merge func(t *testing.T, dir string)
 }
 
+// Índices de mergeModes con nombre, para no usar números mágicos.
+const (
+	mergeCommitMode = iota
+	squashMode
+)
+
 var mergeModes = []mergeMode{
 	{"merge-commit", func(t *testing.T, dir string) {
 		gittest.Git(t, dir, "merge", "-q", "--no-ff", "-m", "merge", "feature")
@@ -160,7 +166,7 @@ func TestMergedPRAliveAllMergeModes(t *testing.T) {
 func TestMergedPRAliveUnknownHeadOIDIsSafe(t *testing.T) {
 	dir := newRepo(t)
 	branchWithCommit(t, dir, "feature")
-	mergeModes[1].merge(t, dir)
+	mergeModes[squashMode].merge(t, dir)
 	gh := &fakeGH{PRs: []pr{{Number: 5, Head: "feature", Base: "main", Merged: "2026-12-01T12:00:00Z", HeadOID: strings.Repeat("ab", 20)}}}
 	res, _ := runDoctor(t, newRunner(t, gh), doctor.Options{}, dir)
 	if f := find(t, res, doctor.CheckMergedAlive, "feature"); f.Severity != "medium" || f.FixHint != nil {
@@ -441,7 +447,7 @@ func TestCrossRepoPRsDoNotHideBranches(t *testing.T) {
 func TestPartialCloneMissingHeadOIDDoesNotFetch(t *testing.T) {
 	dir := newRepo(t)
 	branchWithCommit(t, dir, "feature")
-	mergeModes[1].merge(t, dir)
+	mergeModes[squashMode].merge(t, dir)
 	sentinel := filepath.Join(t.TempDir(), "PROMISOR-ACCESSED")
 	setPartialClone(t, dir, sentinel)
 

@@ -322,6 +322,22 @@ func TestPythonNeverInstalls(t *testing.T) {
 	}
 }
 
+// Contrato A6: una versión que pasa la regex pero no se interpreta se omite con nota.
+func TestPythonUnparseableVersionIsSkippedWithNote(t *testing.T) {
+	for _, v := range []string{"weird", "x!1.0"} {
+		t.Run(v, func(t *testing.T) {
+			dir := pyRepo(t, true)
+			out := `[{"name":"requests","version":"2.25.0","latest_version":"` + v + `"}]`
+			fr := &fakeRunner{h: func(runner.Request) (runner.Result, error) { return ok(out, 0) }}
+			res := deps.New(deps.Options{Runner: fr, Trusted: func(string) bool { return true }}).Outdated(context.Background(), []deps.Target{target(dir)})
+			r := res[0][0]
+			if r.Status != "ran" || len(r.Findings) != 0 || len(r.Notes) != 1 || r.Notes[0] != deps.NoteBadVersion {
+				t.Fatalf("%+v", r)
+			}
+		})
+	}
+}
+
 func TestPythonOutdatedErrors(t *testing.T) {
 	dir := pyRepo(t, true)
 	for name, h := range map[string]func(runner.Request) (runner.Result, error){
@@ -490,5 +506,27 @@ func TestNPMOutdatedBadVersionAddsNote(t *testing.T) {
 	r = runOne(t, simple, `{"a":{"wanted":"bad version!","latest":"2.0.0"}}`, 1)
 	if len(r.Notes) != 1 || r.Notes[0] != deps.NoteBadVersion {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// «git» y «linked» pasan la sintaxis de versión pero no son comparables: sin
+// hallazgo, con nota y el check en «ran» (A6, BAJO de versionRe).
+func TestNPMOutdatedGitAndLinkedAreNotFindings(t *testing.T) {
+	for _, v := range []string{"git", "linked"} {
+		for _, out := range []string{
+			`{"a":{"wanted":"` + v + `","latest":"` + v + `"}}`,
+			`{"a":{"wanted":"1.0.0","latest":"` + v + `"}}`,
+			`{"a":{"wanted":"` + v + `","latest":"2.0.0"}}`,
+		} {
+			r := runOne(t, simple, out, 1)
+			if r.Status != "ran" || len(r.Findings) != 0 || len(r.Notes) != 1 || r.Notes[0] != deps.NoteBadVersion {
+				t.Errorf("%s: %+v", out, r)
+			}
+		}
+	}
+	// Versión instalada no comparable (lockfile): sin hallazgo.
+	files := map[string]string{"package.json": simple["package.json"], "package-lock.json": `{"packages":{"node_modules/a":{"version":"git"}}}`}
+	if r := runOne(t, files, `{"a":{"wanted":"2.0.0","latest":"2.0.0"}}`, 1); r.Status != "ran" || len(r.Findings) != 0 {
+		t.Errorf("%+v", r)
 	}
 }

@@ -44,9 +44,12 @@ func TestUpdateType(t *testing.T) {
 		{"1!1.0", "1!1.1", UpdateMinor, true},
 		{"1!1.0", "1!1.0", UpdateOther, false},
 		{"1!1.0", "2!1.0", UpdateMajor, true},
-		{"x!1.0", "2.0", UpdateUnknown, true}, // época no numérica
-		{"weird", "other", UpdateUnknown, true},
+		{"x!1.0", "2.0", UpdateUnknown, false}, // época no numérica
+		{"weird", "other", UpdateUnknown, false},
 		{"weird", "weird", UpdateUnknown, false},
+		{"1.0.0", "git", UpdateUnknown, false},
+		{"1.0.0", "linked", UpdateUnknown, false},
+		{"git", "1.0.0", UpdateUnknown, false},
 	} {
 		typ, newer := updateType(tc.cur, tc.latest)
 		if typ != tc.typ || newer != tc.newer {

@@ -206,7 +206,7 @@ func TestHighSeverityEmittersAreDeclared(t *testing.T) {
 		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
 		for _, f := range files {
 			base := filepath.Base(f)
-			if strings.HasSuffix(base, "_test.go") || base == "doctor.go" || base == "exclude.go" {
+			if strings.HasSuffix(base, "_test.go") || base == "doctor.go" || base == "exclude.go" || base == "severity.go" {
 				continue
 			}
 			src, err := os.ReadFile(f) //nolint:gosec // test
