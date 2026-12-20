@@ -289,7 +289,7 @@ func TestConfigShowDoesNotLeakEnvironment(t *testing.T) {
 	secrets := map[string]string{
 		"GH_TOKEN":              "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
 		"NPM_TOKEN":             "npm_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
-		"AWS_SECRET_ACCESS_KEY": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYZZZZZZZZZZ",
+		"AWS_SECRET_ACCESS_KEY": "awssecretvalue-not-a-real-key",
 	}
 	for _, json := range []bool{false, true} {
 		h, fake := strictHarness(t)
