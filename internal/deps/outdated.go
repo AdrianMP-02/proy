@@ -73,6 +73,18 @@ var (
 	versionRe  = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+!_~-]{0,63}$`)
 )
 
+// comparableVersion indica si s es una versión que se puede comparar: tiene la
+// sintaxis de versionRe y parseVer la interpreta (al menos un componente
+// numérico inicial, con «v» opcional). «git» o «linked» pasan la regex pero no
+// son versiones (A6).
+func comparableVersion(s string) bool {
+	if !versionRe.MatchString(s) {
+		return false
+	}
+	_, ok := parseVer(s)
+	return ok
+}
+
 // registrySpec indica si la especificación de una dependencia es consultable
 // solo con el registro de npm.
 func registrySpec(spec string) bool {
@@ -252,12 +264,12 @@ func (e *Engine) npmOutdated(ctx context.Context, fs *repoFS) Result {
 			continue
 		}
 		cur, known := lock.current(name)
-		if !known || !versionRe.MatchString(cur) {
+		if !known || !comparableVersion(cur) {
 			noLock = true // sin versión instalada en el lockfile no hay comparación posible
 			continue
 		}
 		for _, ent := range out.entries[key] {
-			if !versionRe.MatchString(ent.Latest) || (ent.Wanted != "" && !versionRe.MatchString(ent.Wanted)) {
+			if !comparableVersion(ent.Latest) || (ent.Wanted != "" && !comparableVersion(ent.Wanted)) {
 				badVersion = true // «git», «linked» o texto inesperado: no es una versión
 				continue
 			}

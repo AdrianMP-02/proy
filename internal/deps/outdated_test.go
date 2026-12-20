@@ -492,3 +492,25 @@ func TestNPMOutdatedBadVersionAddsNote(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// «git» y «linked» pasan la sintaxis de versión pero no son comparables: sin
+// hallazgo, con nota y el check en «ran» (A6, BAJO de versionRe).
+func TestNPMOutdatedGitAndLinkedAreNotFindings(t *testing.T) {
+	for _, v := range []string{"git", "linked"} {
+		for _, out := range []string{
+			`{"a":{"wanted":"` + v + `","latest":"` + v + `"}}`,
+			`{"a":{"wanted":"1.0.0","latest":"` + v + `"}}`,
+			`{"a":{"wanted":"` + v + `","latest":"2.0.0"}}`,
+		} {
+			r := runOne(t, simple, out, 1)
+			if r.Status != "ran" || len(r.Findings) != 0 || len(r.Notes) != 1 || r.Notes[0] != deps.NoteBadVersion {
+				t.Errorf("%s: %+v", out, r)
+			}
+		}
+	}
+	// Versión instalada no comparable (lockfile): sin hallazgo.
+	files := map[string]string{"package.json": simple["package.json"], "package-lock.json": `{"packages":{"node_modules/a":{"version":"git"}}}`}
+	if r := runOne(t, files, `{"a":{"wanted":"2.0.0","latest":"2.0.0"}}`, 1); r.Status != "ran" || len(r.Findings) != 0 {
+		t.Errorf("%+v", r)
+	}
+}

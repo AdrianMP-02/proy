@@ -198,7 +198,7 @@ func updateType(current, latest string) (typ string, newer bool) {
 	c, okC := parseVer(current)
 	l, okL := parseVer(latest)
 	if !okC || !okL {
-		return UpdateUnknown, current != latest
+		return UpdateUnknown, false // no comparable: nunca es un hallazgo (A6)
 	}
 	switch {
 	case cmpVer(l, c) <= 0:
