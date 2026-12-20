@@ -57,6 +57,7 @@ proy status                  # estado git + PRs abiertos de todos tus repos
 proy doctor                  # ramas huérfanas, PRs fusionados con rama viva, dependencias
 proy status --json | jq .    # salida JSON con esquema versionado
 proy doctor --fail-on high   # código de salida 1 si hay un hallazgo con severidad >= high
+proy init > config.toml      # imprime una configuración inicial comentada (no escribe nada por sí mismo)
 ```
 
 Qué repos se escanean: `--root <dir>` (repetible), `--repo <dir>` (repetible) o el fichero de configuración de
@@ -147,6 +148,16 @@ Si se dan varios, gana el de mayor prioridad: `2` > `4` > `3` > `1` > `0`.
 `--config` / `PROY_CONFIG`. Las claves desconocidas son un error (así nadie pega un `token = ...` creyendo que se
 usa: proy nunca lee credenciales de este fichero). Los valores siguientes son los de por defecto salvo que se indique
 otra cosa.
+
+#### Configuración inicial: `proy init`
+
+`proy init` imprime una plantilla comentada de `config.toml` por **stdout** y sale con 0. No crea ni modifica ningún
+fichero, no lanza procesos ni usa la red: proy sigue sin escribir nada en disco. Guarda tú la salida, por ejemplo
+`proy init > ~/.config/proy/config.toml` (crea antes el directorio). El fichero se lee de
+`$XDG_CONFIG_HOME/proy/config.toml` cuando `XDG_CONFIG_HOME` es una ruta absoluta y de
+`~/.config/proy/config.toml` en caso contrario (también en macOS). `init` no acepta argumentos y rechaza `--json`,
+`--config`, `--root`, `--repo`, `--offline` y `--trust-repos` con código de salida 2. Si no hay configuración,
+`status` y `doctor` terminan su aviso con `hint: run "proy init" to print a starter config` (por stderr).
 
 ```toml
 config_version = 1

@@ -57,6 +57,7 @@ proy status                  # git state + open pull requests of every repo
 proy doctor                  # orphan branches, merged PRs with a live branch, dependencies
 proy status --json | jq .    # JSON with a versioned schema
 proy doctor --fail-on high   # exit code 1 if there is a finding of severity >= high
+proy init > config.toml      # print a commented starter configuration (writes nothing itself)
 ```
 
 Which repositories are scanned: `--root <dir>` (repeatable), `--repo <dir>` (repeatable) or the config file below.
@@ -143,6 +144,16 @@ When several apply, the highest priority wins: `2` > `4` > `3` > `1` > `0`.
 `config.toml` is read from `$XDG_CONFIG_HOME/proy/config.toml` (or `~/.config/proy/config.toml`), or from
 `--config` / `PROY_CONFIG`. Unknown keys are an error (so nobody pastes a `token = ...` believing it is used: proy
 never reads credentials from this file). Values below are the defaults unless marked otherwise.
+
+#### Starter configuration: `proy init`
+
+`proy init` prints a commented `config.toml` template to **stdout** and exits with 0. It never creates or modifies a
+file, starts a process or uses the network: proy still writes nothing to disk. Save the output yourself, for example
+`proy init > ~/.config/proy/config.toml` (create the directory first). The file is read from
+`$XDG_CONFIG_HOME/proy/config.toml` when `XDG_CONFIG_HOME` is set to an absolute path and from
+`~/.config/proy/config.toml` otherwise (on macOS too). `init` takes no arguments and rejects `--json`, `--config`,
+`--root`, `--repo`, `--offline` and `--trust-repos` with exit code 2. When there is no configuration, `status` and
+`doctor` end their warning with `hint: run "proy init" to print a starter config` (on stderr).
 
 ```toml
 config_version = 1

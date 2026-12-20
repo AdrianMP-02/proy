@@ -10,6 +10,11 @@ Planned as 0.2.0. The JSON schema goes from `1.0` to `1.1` (first MINOR since th
 
 ### Added
 
+- `proy init`: prints a commented `config.toml` template (embedded in the binary) to stdout. It writes nothing
+  (no file, no process, no network) and takes no arguments nor `--json`, `--config`, `--root`, `--repo`, `--offline`
+  or `--trust-repos` (exit code 2). There is no `--write` in 0.2.
+- `proy status` and `proy doctor` add the line `hint: run "proy init" to print a starter config` (stderr) to the
+  "no configuration found" warning.
 - `[[doctor.exclusions]]` in the configuration: silence specific `proy doctor` findings by `check`, `repo`,
   `subject`, with a mandatory `reason` and an optional (sometimes mandatory) `until` date. Excluded findings do not
   count for `--fail-on`, but they never disappear: `excluded[]` in the JSON, the `EXCLUDED` table and stderr warnings.

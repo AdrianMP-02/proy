@@ -64,3 +64,23 @@ func TestReadmeDocumentsRealChecks(t *testing.T) {
 		}
 	}
 }
+
+// A1: los dos README explican `proy init` y dónde guardar la plantilla con la
+// regla de Load (XDG absoluto o ~/.config), sin citar os.UserConfigDir.
+func TestReadmesDocumentInit(t *testing.T) {
+	for _, name := range []string{"README.md", "README.es.md"} {
+		raw, err := os.ReadFile("../../" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := string(raw)
+		for _, want := range []string{"proy init", "XDG_CONFIG_HOME", "~/.config/proy/config.toml", `hint: run "proy init" to print a starter config`} {
+			if !strings.Contains(doc, want) {
+				t.Errorf("%s no menciona %q", name, want)
+			}
+		}
+		if strings.Contains(doc, "UserConfigDir") {
+			t.Errorf("%s cita os.UserConfigDir", name)
+		}
+	}
+}
