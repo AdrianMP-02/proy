@@ -266,22 +266,38 @@ func TestExclusionsTrailingSlashCanonicalIsStable(t *testing.T) {
 const vulnRule = rule + "check = \"deps.vulnerable\"\nsubject = 'lodash@* GHSA-35jh-r3h4-6jhm **'\nreason = \"r\"\nuntil = 2027-02-01\n"
 
 // A6: el repo de una regla de HighSeverityChecks exige prefijo absoluto de al menos dos directorios literales.
+// Cada caso fija el mensaje esperado: A6 rechaza por prefijo/profundidad; antes lo hacen
+// RepoRawClean (componentes vacíos, «.», «..», barra final) y RepoGlobAnchored (sin literal).
 func TestExclusionsHighSeverityRepoAnchoring(t *testing.T) {
-	const msg = "must start with an absolute prefix of at least two directories"
-	for _, repo := range []string{"/home/*/x", "/home/**", "/*/u/proy", "/**/proy", "/a", "/a/*", "proy/**", "./api", "api/**", "~/*", `/home/u\*/x`} {
-		_, err := loadExcl(t, vulnRule+"repo = '"+repo+"'\n")
+	const (
+		depth = "must start with an absolute prefix of at least two directories"
+		clean = "must not contain empty"
+		broad = "too broad"
+	)
+	for _, tc := range []struct{ repo, msg string }{
+		{"/home/*/x", depth},
+		{"/home/**", depth},
+		{"/*/u/proy", depth},
+		{"/**/proy", depth},
+		{"/a", depth},
+		{"/a/*", depth},
+		{"proy/**", depth},
+		{"api/**", depth},
+		{`/home/u\*/x`, depth},
+		{"./api", clean},
+		{"//", clean},
+		{"/./", clean},
+		{"~/", clean},
+		{"~/*", broad},
+	} {
+		_, err := loadExcl(t, vulnRule+"repo = '"+tc.repo+"'\n")
 		if !errors.Is(err, config.ErrInvalid) {
-			t.Errorf("%s: esperaba ErrInvalid (código 2), obtuve %v", repo, err)
+			t.Errorf("%s: esperaba ErrInvalid (código 2), obtuve %v", tc.repo, err)
 			continue
 		}
-		if !strings.Contains(err.Error(), "doctor.exclusions[1].repo") {
-			t.Errorf("%s: %v", repo, err)
+		if !strings.Contains(err.Error(), "doctor.exclusions[1].repo") || !strings.Contains(err.Error(), tc.msg) {
+			t.Errorf("%s: esperaba %q, obtuve %v", tc.repo, tc.msg, err)
 		}
-		_ = msg
-	}
-	_, err := loadExcl(t, vulnRule+"repo = '/home/*/x'\n")
-	if err == nil || !strings.Contains(err.Error(), msg) {
-		t.Errorf("mensaje: %v", err)
 	}
 	for _, repo := range []string{"/home/u", "/home/u/**", "~/Proyectos/api", "/srv/repos/*"} {
 		if _, err := loadExcl(t, vulnRule+"repo = '"+repo+"'\n"); err != nil {
@@ -293,6 +309,10 @@ func TestExclusionsHighSeverityRepoAnchoring(t *testing.T) {
 // P4 del CISO: la profundidad se mide sobre el glob canónico. Un symlink cambia
 // lo que significa el glob escrito, así que la regla se rechaza (código 2).
 func TestExclusionsHighSeverityRepoThroughSymlinkIsRejected(t *testing.T) {
+	// Depende de que /usr exista como directorio real (no un enlace) en la máquina.
+	if fi, err := os.Lstat("/usr"); err != nil || !fi.IsDir() {
+		t.Skip("/usr no es un directorio real en este sistema")
+	}
 	for _, tc := range []struct{ target, want string }{
 		{"/", "too broad"},                   // ~/enlace/** es /**
 		{"/usr", "at least two directories"}, // ~/enlace/** es /usr/** (profundidad 1)
