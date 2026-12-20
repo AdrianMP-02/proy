@@ -2,8 +2,10 @@ package cli_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -192,12 +194,42 @@ func TestGHNotFoundMessageLeaksNothing(t *testing.T) {
 		}
 		code := app.Execute(args)
 		all := stdout.String() + "\n" + stderr.String()
-		if args[0] == "status" {
-			if code != cli.ExitPartial {
-				t.Errorf("%v: exit %d, want %d\n%s", args, code, cli.ExitPartial, all)
+		// status y doctor terminan igual: parcial (3) y con el mensaje nuevo. En
+		// doctor sale por el error de los PR fusionados (doctor.go) y no por la
+		// visibilidad, que descarta el error a VisUnknown (deps.go).
+		if code != cli.ExitPartial {
+			t.Errorf("%v: exit %d, want %d\n%s", args, code, cli.ExitPartial, all)
+		}
+		const wantMsg = `GitHub returned "not found" for o/r`
+		if !strings.Contains(stderr.String(), wantMsg) { // el aviso humano va por stderr en los cuatro casos
+			t.Errorf("%v: falta el mensaje nuevo en stderr:\n%s", args, stderr.String())
+		}
+		if slices.Contains(args, "--json") {
+			var doc struct {
+				Repos []struct {
+					Errors []struct{ Code, Message string }
+				}
+				ChecksRun []struct{ Check, Status, Reason string } `json:"checks_run"`
 			}
-			if !strings.Contains(all, `GitHub returned \"not found\" for o/r`) && !strings.Contains(all, `GitHub returned "not found" for o/r`) {
-				t.Errorf("%v: falta el mensaje nuevo:\n%s", args, all)
+			if err := json.Unmarshal(stdout.Bytes(), &doc); err != nil || len(doc.Repos) != 1 || len(doc.Repos[0].Errors) != 1 {
+				t.Fatalf("%v: JSON inesperado (%v):\n%s", args, err, stdout.String())
+			}
+			if e := doc.Repos[0].Errors[0]; e.Code != "gh_error" || !strings.HasPrefix(e.Message, wantMsg) {
+				t.Errorf("%v: errors[0] = %+v", args, e)
+			}
+			if args[0] == "doctor" { // la consulta de scopes no tiene repo: texto neutro
+				found := false
+				for _, c := range doc.ChecksRun {
+					if c.Check == "gh.auth.broad_scopes" {
+						found = true
+						if c.Status != "error" || strings.Contains(c.Reason, "this repository") || strings.Contains(c.Reason, "git remote") {
+							t.Errorf("%v: scopes: %+v", args, c)
+						}
+					}
+				}
+				if !found {
+					t.Errorf("%v: falta gh.auth.broad_scopes", args)
+				}
 			}
 		}
 		for _, bad := range []string{"SECRET", "u:", token, "TOKENTOKEN"} {
