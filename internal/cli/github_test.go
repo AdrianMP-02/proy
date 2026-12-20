@@ -170,8 +170,10 @@ func TestGHNotFoundMessageLeaksNothing(t *testing.T) {
 	gittest.Git(t, repo, "remote", "add", "origin", "https://u:SECRET@github.com/o/r")
 
 	for _, args := range [][]string{
-		{"status", "--root", root}, {"status", "--json", "--root", root},
-		{"doctor", "--root", root}, {"doctor", "--json", "--root", root},
+		{"status", "--root", root},
+		{"status", "--json", "--root", root},
+		{"doctor", "--root", root},
+		{"doctor", "--json", "--root", root},
 	} {
 		var stdout, stderr bytes.Buffer
 		app := &cli.App{
